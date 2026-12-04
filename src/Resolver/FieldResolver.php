@@ -20,6 +20,11 @@ final class FieldResolver
     private const PREFIXES = ['get', 'is', 'has', ''];
 
     /**
+     * @var array<class-string, array<string, string>>
+     */
+    private static array $accessors = [];
+
+    /**
      * @param mixed $parentValue
      * @param mixed $args
      * @param mixed $context
@@ -41,17 +46,17 @@ final class FieldResolver
      */
     public static function valueFromObjectOrArray($objectOrArray, string $fieldName)
     {
-        if (is_array($objectOrArray) && isset($objectOrArray[$fieldName])) {
-            return $objectOrArray[$fieldName];
+        if (is_array($objectOrArray)) {
+            return $objectOrArray[$fieldName] ?? null;
         }
 
         if (is_object($objectOrArray)) {
-            foreach (static::PREFIXES as $prefix) {
-                $method = $prefix.str_replace('_', '', $fieldName);
+            // The accessor only depends on the class: resolve it once instead of probing
+            // up to 4 method names for every single value (lists of entities).
+            $method = self::$accessors[$objectOrArray::class][$fieldName] ??= self::findAccessor($objectOrArray, $fieldName);
 
-                if (is_callable([$objectOrArray, $method])) {
-                    return $objectOrArray->$method();
-                }
+            if ('' !== $method) {
+                return $objectOrArray->$method();
             }
 
             if (isset($objectOrArray->$fieldName)) {
@@ -60,5 +65,21 @@ final class FieldResolver
         }
 
         return null;
+    }
+
+    /**
+     * @return string the accessor method name or an empty string if there is none
+     */
+    private static function findAccessor(object $object, string $fieldName): string
+    {
+        $name = str_replace('_', '', $fieldName);
+
+        foreach (self::PREFIXES as $prefix) {
+            if (is_callable([$object, $prefix.$name])) {
+                return $prefix.$name;
+            }
+        }
+
+        return '';
     }
 }
