@@ -21,6 +21,7 @@ use function file_get_contents;
 use function file_put_contents;
 use function is_dir;
 use function is_file;
+use function is_string;
 use function mkdir;
 use function rename;
 use function sprintf;
@@ -39,13 +40,18 @@ final class TypeGenerator
     public const GRAPHQL_SERVICES = 'services';
 
     private static bool $classMapLoaded = false;
-    private array $typeConfigs;
+    /**
+     * The processed configuration of all types, or its packed form (see TypesConfigPacker).
+     *
+     * @var array|string
+     */
+    private $typeConfigs;
     private TypeGeneratorOptions $options;
     private TypeBuilder $typeBuilder;
     private EventDispatcherInterface $dispatcher;
 
     public function __construct(
-        array $typeConfigs,
+        array|string $typeConfigs,
         TypeBuilder $typeBuilder,
         EventDispatcherInterface $dispatcher,
         TypeGeneratorOptions $options
@@ -77,7 +83,7 @@ final class TypeGenerator
         $classes = [];
 
         try {
-            foreach (Processor::process($this->typeConfigs) as $name => $config) {
+            foreach ($this->getTypeConfigs() as $name => $config) {
                 $config['config']['name'] ??= $name;
                 $config['config']['class_name'] = $config['class_name'];
                 $classMap = $this->generateClass($config, $cacheDir, $mode);
@@ -118,6 +124,24 @@ final class TypeGenerator
         $this->dispatcher->dispatch(new SchemaCompiledEvent());
 
         return $classes;
+    }
+
+    /**
+     * @return iterable<string, array>
+     */
+    private function getTypeConfigs(): iterable
+    {
+        if (!is_string($this->typeConfigs)) {
+            yield from Processor::process($this->typeConfigs);
+
+            return;
+        }
+
+        // A packed configuration is decoded a few types at a time, for the time of the compilation
+        // only: nothing has to look at all types at once at this stage.
+        foreach (TypesConfigPacker::unpackChunks($this->typeConfigs) as $typeConfigs) {
+            yield from Processor::process($typeConfigs);
+        }
     }
 
     public function generateClass(array $config, ?string $outputDirectory, int $mode = self::MODE_WRITE): array

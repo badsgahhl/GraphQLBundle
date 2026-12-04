@@ -9,6 +9,7 @@ use Overblog\GraphQLBundle\DependencyInjection\Compiler\TypeGeneratorPass;
 use Overblog\GraphQLBundle\DependencyInjection\Compiler\TypeTaggedServiceMappingPass;
 use Overblog\GraphQLBundle\Executor\Executor;
 use Overblog\GraphQLBundle\Generator\TypeGenerator;
+use Overblog\GraphQLBundle\Generator\TypesConfigPacker;
 use Overblog\GraphQLBundle\Resolver\TypeResolver;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -47,19 +48,34 @@ final class TypeGeneratorPassTest extends TestCase
         $this->assertSame(self::GENERATED_TYPES, $arguments[1]);
     }
 
+    public function testPackedConfigurationOfTheGeneratorIsUsedWithoutParameter(): void
+    {
+        $container = $this->createContainer();
+        $container->getDefinition(TypeGenerator::class)->replaceArgument(0, TypesConfigPacker::pack(self::typesConfig()));
+
+        (new TypeGeneratorPass())->process($container);
+
+        [, $arguments] = $container->findDefinition('overblog_graphql.type_resolver')->getMethodCalls()[0];
+        $this->assertSame(self::GENERATED_TYPES, $arguments[1]);
+    }
+
     /**
      * Unless told otherwise, the document cache keeps what validation said about a document when no
      * field is hidden from some users only.
      */
     #[DataProvider('provideDocumentCacheValidation')]
-    public function testDocumentCacheValidationIsDecidedFromTheTypes(?bool $configured, ?string $public, bool $expected): void
+    public function testDocumentCacheValidationIsDecidedFromTheTypes(?bool $configured, ?string $public, bool $packed, bool $expected): void
     {
         $container = $this->createContainer();
         $config = self::typesConfig();
         if (null !== $public) {
             $config['User']['config']['fields']['email'] = ['type' => 'String', 'public' => $public];
         }
-        $container->setParameter(self::PARAMETER, $config);
+        if ($packed) {
+            $container->getDefinition(TypeGenerator::class)->replaceArgument(0, TypesConfigPacker::pack($config));
+        } else {
+            $container->setParameter(self::PARAMETER, $config);
+        }
         // as the extension leaves it
         $container->setParameter('overblog_graphql.document_cache_validation', $configured);
         $container->register(Executor::class, Executor::class)
@@ -72,12 +88,16 @@ final class TypeGeneratorPassTest extends TestCase
 
     public static function provideDocumentCacheValidation(): iterable
     {
-        yield 'nothing hidden' => [null, null, true];
-        yield 'field hidden by an expression' => [null, '@=isGranted("ROLE_ADMIN")', false];
-        // not an expression: the same for everybody
-        yield 'field marked with a constant' => [null, 'no', true];
-        yield 'asked for, whatever the types' => [true, '@=isGranted("ROLE_ADMIN")', true];
-        yield 'refused' => [false, null, false];
+        foreach ([false, true] as $packed) {
+            $suffix = $packed ? ', packed configuration' : '';
+
+            yield 'nothing hidden'.$suffix => [null, null, $packed, true];
+            yield 'field hidden by an expression'.$suffix => [null, '@=isGranted("ROLE_ADMIN")', $packed, false];
+            // not an expression: the same for everybody
+            yield 'field marked with a constant'.$suffix => [null, 'no', $packed, true];
+            yield 'asked for, whatever the types'.$suffix => [true, '@=isGranted("ROLE_ADMIN")', $packed, true];
+            yield 'refused'.$suffix => [false, null, $packed, false];
+        }
     }
 
     public function testAnExecutorThatIsNotConfiguredForTheDocumentCacheIsLeftAlone(): void

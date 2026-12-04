@@ -12,6 +12,7 @@ use Overblog\GraphQLBundle\Generator\Converter\ExpressionConverter;
 use Overblog\GraphQLBundle\Generator\TypeBuilder;
 use Overblog\GraphQLBundle\Generator\TypeGenerator;
 use Overblog\GraphQLBundle\Generator\TypeGeneratorOptions;
+use Overblog\GraphQLBundle\Generator\TypesConfigPacker;
 use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -20,12 +21,14 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 
 use function array_key_exists;
 use function is_array;
+use function is_string;
 use function preg_replace;
 use function strrchr;
 use function substr;
 
 final class TypeGeneratorPass implements CompilerPassInterface
 {
+    private const TYPES_CONFIG_PARAMETER = 'overblog_graphql_types.config';
     private const AS_SERVICES_PARAMETER = 'overblog_graphql.generated_types_as_services';
     private const CACHE_VALIDATION_PARAMETER = 'overblog_graphql.document_cache_validation';
 
@@ -37,8 +40,7 @@ final class TypeGeneratorPass implements CompilerPassInterface
         // We construct the TypeGenerator manually so that we don't have to boot the container
         // while we are in compilation phase.
         // See https://github.com/overblog/GraphQLBundle/issues/899
-        /** @var array $typesConfig */
-        $typesConfig = $container->getParameter('overblog_graphql_types.config');
+        $typesConfig = $this->getTypesConfig($container);
         $typeGenerator = new TypeGenerator(
             $typesConfig,
             new TypeBuilder(
@@ -105,11 +107,33 @@ final class TypeGeneratorPass implements CompilerPassInterface
     }
 
     /**
+     * The processed configuration of all types: the parameter, or the packed form the generator
+     * service was given instead of it (see PackTypesConfigPass).
+     *
+     * @return array|string
+     */
+    private function getTypesConfig(ContainerBuilder $container)
+    {
+        if (!$container->hasParameter(self::TYPES_CONFIG_PARAMETER) && $container->hasDefinition(TypeGenerator::class)) {
+            $packed = $container->getDefinition(TypeGenerator::class)->getArguments()[0] ?? null;
+
+            if (TypesConfigPacker::isPacked($packed)) {
+                return $packed;
+            }
+        }
+
+        // @phpstan-ignore-next-line
+        return $container->getParameter(self::TYPES_CONFIG_PARAMETER);
+    }
+
+    /**
      * Unless told what to do, the document cache only keeps what validation said about a document
      * when the answer is the same for everybody: a field hidden by a "public" expression exists for
      * some requests and not for other ones.
+     *
+     * @param array|string $typesConfig
      */
-    private function setDocumentCacheValidation(ContainerBuilder $container, array $typesConfig): void
+    private function setDocumentCacheValidation(ContainerBuilder $container, $typesConfig): void
     {
         if (!$container->hasParameter(self::CACHE_VALIDATION_PARAMETER)
             || null !== $container->getParameter(self::CACHE_VALIDATION_PARAMETER)
@@ -125,10 +149,12 @@ final class TypeGeneratorPass implements CompilerPassInterface
             return;
         }
 
-        foreach ($typesConfig as $type) {
-            foreach ($type['config']['fields'] ?? [] as $field) {
-                if (is_array($field) && isset($field['public']) && ExpressionLanguage::isStringWithTrigger($field['public'])) {
-                    return;
+        foreach (is_string($typesConfig) ? TypesConfigPacker::unpackChunks($typesConfig) : [$typesConfig] as $types) {
+            foreach ($types as $type) {
+                foreach ($type['config']['fields'] ?? [] as $field) {
+                    if (is_array($field) && isset($field['public']) && ExpressionLanguage::isStringWithTrigger($field['public'])) {
+                        return;
+                    }
                 }
             }
         }

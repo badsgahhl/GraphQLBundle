@@ -147,9 +147,11 @@ final class OverblogGraphQLExtensionTest extends TestCase
     public function testVisibilityOptionsOfTheDefinitions(): void
     {
         $container = $this->load([]);
+        $this->assertFalse($container->getParameter('overblog_graphql.expose_types_config_parameter'));
         $this->assertFalse($container->getParameter('overblog_graphql.generated_types_as_services'));
 
-        $container = $this->load(['definitions' => ['generated_types_as_services' => true]]);
+        $container = $this->load(['definitions' => ['expose_types_config_parameter' => true, 'generated_types_as_services' => true]]);
+        $this->assertTrue($container->getParameter('overblog_graphql.expose_types_config_parameter'));
         $this->assertTrue($container->getParameter('overblog_graphql.generated_types_as_services'));
     }
 
