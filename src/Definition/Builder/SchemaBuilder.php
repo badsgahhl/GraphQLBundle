@@ -54,6 +54,7 @@ final class SchemaBuilder implements ResetInterface
             $extensions[] = new ValidatorExtension();
         }
         $schema->setExtensions($extensions);
+        $schema->setName($name);
 
         return $schema;
     }
