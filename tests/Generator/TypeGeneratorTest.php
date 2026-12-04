@@ -13,8 +13,10 @@ use Overblog\GraphQLBundle\Generator\TypeGenerator;
 use Overblog\GraphQLBundle\Generator\TypeGeneratorOptions;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Throwable;
 
 final class TypeGeneratorTest extends TestCase
 {
@@ -49,6 +51,195 @@ final class TypeGeneratorTest extends TestCase
         $options = new TypeGeneratorOptions('App', null);
 
         (new TypeGenerator([], $typeBuilder, $eventDispatcher, $options))->compile(TypeGenerator::MODE_DRY_RUN);
+    }
+
+    public function testWriteModeOnlyTouchesWhatChanged(): void
+    {
+        $cacheDir = sys_get_temp_dir().'/ogb-type-generator-'.bin2hex(random_bytes(6));
+        $generator = $this->createGenerator($cacheDir, ['Foo', 'Bar']);
+
+        try {
+            $classes = $generator->compile(TypeGenerator::MODE_WRITE);
+
+            $this->assertSame(['App\\FooType' => $cacheDir.'/FooType.php', 'App\\BarType' => $cacheDir.'/BarType.php'], $classes);
+            $this->assertFileExists($cacheDir.'/__classes.map');
+            $fooContent = file_get_contents($cacheDir.'/FooType.php');
+            $barContent = file_get_contents($cacheDir.'/BarType.php');
+
+            // Foo is left as generated, Bar was tampered with, the rest is left over from another schema
+            $past = time() - 3600;
+            touch($cacheDir.'/FooType.php', $past);
+            touch($cacheDir.'/__classes.map', $past);
+            file_put_contents($cacheDir.'/BarType.php', '<?php // outdated');
+            file_put_contents($cacheDir.'/GoneType.php', '<?php // removed from the schema');
+            mkdir($cacheDir.'/unexpected');
+            file_put_contents($cacheDir.'/unexpected/file.php', '<?php');
+            clearstatcache();
+
+            $this->assertSame($classes, $generator->compile(TypeGenerator::MODE_WRITE | TypeGenerator::MODE_OVERRIDE));
+            clearstatcache();
+
+            $this->assertSame($past, filemtime($cacheDir.'/FooType.php'), 'An unchanged type must not be written again.');
+            $this->assertSame($past, filemtime($cacheDir.'/__classes.map'), 'An unchanged class map must not be written again.');
+            $this->assertSame($fooContent, file_get_contents($cacheDir.'/FooType.php'));
+            $this->assertSame($barContent, file_get_contents($cacheDir.'/BarType.php'));
+            $this->assertFileDoesNotExist($cacheDir.'/GoneType.php');
+            $this->assertDirectoryDoesNotExist($cacheDir.'/unexpected');
+
+            $files = array_map('basename', glob($cacheDir.'/*') ?: []);
+            sort($files);
+            $this->assertSame(['BarType.php', 'FooType.php', '__classes.map'], $files);
+
+            // a schema without types leaves nothing behind
+            $this->createGenerator($cacheDir, [])->compile(TypeGenerator::MODE_WRITE);
+            $this->assertDirectoryDoesNotExist($cacheDir);
+        } finally {
+            (new Filesystem())->remove($cacheDir);
+        }
+    }
+
+    public function testWriteModeRemovesTypesNoLongerInTheSchema(): void
+    {
+        $cacheDir = sys_get_temp_dir().'/ogb-type-generator-'.bin2hex(random_bytes(6));
+
+        try {
+            $this->createGenerator($cacheDir, ['Foo', 'Bar'])->compile(TypeGenerator::MODE_WRITE | TypeGenerator::MODE_OVERRIDE);
+            $classes = $this->createGenerator($cacheDir, ['Bar'])->compile(TypeGenerator::MODE_WRITE | TypeGenerator::MODE_OVERRIDE);
+
+            $this->assertSame(['App\\BarType' => $cacheDir.'/BarType.php'], $classes);
+            $this->assertFileDoesNotExist($cacheDir.'/FooType.php');
+            $this->assertSame(['App\\BarType' => $cacheDir.'/BarType.php'], require $cacheDir.'/__classes.map');
+        } finally {
+            (new Filesystem())->remove($cacheDir);
+        }
+    }
+
+    public function testAFailedCompilationDoesNotLeaveAUsableClassMap(): void
+    {
+        $cacheDir = sys_get_temp_dir().'/ogb-type-generator-'.bin2hex(random_bytes(6));
+
+        try {
+            $this->createGenerator($cacheDir, ['Foo', 'Bar'])->compile(TypeGenerator::MODE_WRITE);
+            $this->assertFileExists($cacheDir.'/__classes.map');
+
+            // Foo is generated again, then the next type can not be built
+            $generator = $this->createGenerator($cacheDir, ['Foo', 'Broken'], ['Broken' => ['fields' => ['id' => ['type' => '[ID']]]]);
+
+            try {
+                $generator->compile(TypeGenerator::MODE_WRITE);
+                $this->fail('The compilation was expected to fail.');
+            } catch (Throwable $e) {
+                $this->assertFileDoesNotExist($cacheDir.'/__classes.map', 'Old and new types must not be loadable together.');
+            }
+
+            // and the next successful run repairs everything
+            $this->createGenerator($cacheDir, ['Foo'])->compile(TypeGenerator::MODE_WRITE);
+            $files = array_map('basename', glob($cacheDir.'/*') ?: []);
+            sort($files);
+            $this->assertSame(['FooType.php', '__classes.map'], $files);
+        } finally {
+            (new Filesystem())->remove($cacheDir);
+        }
+    }
+
+    public function testWriteFailuresAreReported(): void
+    {
+        $base = sys_get_temp_dir().'/ogb-type-generator-'.bin2hex(random_bytes(6));
+
+        try {
+            // the output directory can not be created
+            file_put_contents($base, '');
+            try {
+                $this->createGenerator($base.'/types', ['Foo'])->compile(TypeGenerator::MODE_WRITE);
+                $this->fail('An output directory that can not be created must be reported.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('Unable to create the directory', $e->getMessage());
+            }
+            unlink($base);
+
+            // a type file can not be written
+            mkdir($base.'/FooType.php', 0777, true);
+            try {
+                $this->createGenerator($base, ['Foo'])->compile(TypeGenerator::MODE_WRITE);
+                $this->fail('A type file that can not be written must be reported.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('Unable to write the generated type file', $e->getMessage());
+            }
+        } finally {
+            (new Filesystem())->remove($base);
+        }
+    }
+
+    public function testAnExistingFileIsReplacedWithoutLeftovers(): void
+    {
+        $cacheDir = sys_get_temp_dir().'/ogb-type-generator-'.bin2hex(random_bytes(6));
+
+        try {
+            $generator = $this->createGenerator($cacheDir, ['Foo']);
+            $generator->compile(TypeGenerator::MODE_WRITE);
+            $content = file_get_contents($cacheDir.'/FooType.php');
+
+            // not writable itself, in a directory that is: it used to be removed and created again
+            file_put_contents($cacheDir.'/FooType.php', '<?php // outdated');
+            chmod($cacheDir.'/FooType.php', 0444);
+            // a file whose name only differs by its case is stale on a case sensitive file system
+            $caseSensitive = !file_exists($cacheDir.'/footype.php');
+            if ($caseSensitive) {
+                file_put_contents($cacheDir.'/footype.php', '<?php // stale');
+            }
+
+            $generator->compile(TypeGenerator::MODE_WRITE);
+
+            $this->assertSame($content, file_get_contents($cacheDir.'/FooType.php'));
+            $files = array_map('basename', glob($cacheDir.'/*') ?: []);
+            sort($files);
+            $this->assertSame(['FooType.php', '__classes.map'], $files);
+        } finally {
+            (new Filesystem())->remove($cacheDir);
+        }
+    }
+
+    public function testMappingOnlyNeverLeavesAClassMapBehind(): void
+    {
+        $cacheDir = sys_get_temp_dir().'/ogb-type-generator-'.bin2hex(random_bytes(6));
+
+        try {
+            $generator = $this->createGenerator($cacheDir, ['Foo']);
+            $generator->compile(TypeGenerator::MODE_WRITE);
+
+            $classes = $generator->compile(TypeGenerator::MODE_WRITE | TypeGenerator::MODE_MAPPING_ONLY);
+
+            $this->assertSame(['App\\FooType' => $cacheDir.'/FooType.php'], $classes);
+            $this->assertFileDoesNotExist($cacheDir.'/__classes.map');
+            $this->assertFileDoesNotExist($cacheDir.'/FooType.php');
+        } finally {
+            (new Filesystem())->remove($cacheDir);
+        }
+    }
+
+    /**
+     * @param string[]                            $types
+     * @param array<string, array<string, mixed>> $overrides type name => config entries to replace
+     */
+    private function createGenerator(string $cacheDir, array $types, array $overrides = []): TypeGenerator
+    {
+        $configs = [];
+        foreach ($types as $name) {
+            $configs[$name] = [
+                'type' => 'object',
+                'class_name' => $name.'Type',
+                'inherits' => [],
+                'decorator' => false,
+                'config' => ($overrides[$name] ?? []) + ['name' => $name, 'fields' => ['id' => ['type' => 'ID!']], 'interfaces' => [], 'builders' => []],
+            ];
+        }
+
+        return new TypeGenerator(
+            $configs,
+            new TypeBuilder(new ExpressionConverter(new ExpressionLanguage()), 'App'),
+            $this->createMock(EventDispatcherInterface::class),
+            new TypeGeneratorOptions('App', $cacheDir, true)
+        );
     }
 
     public function testLoadClassMapDoesNotNeedAGeneratorInstance(): void
