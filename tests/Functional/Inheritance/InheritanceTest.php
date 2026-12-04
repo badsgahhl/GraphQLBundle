@@ -7,6 +7,8 @@ namespace Overblog\GraphQLBundle\Tests\Functional\Inheritance;
 use Overblog\GraphQLBundle\Config\Processor\InheritanceProcessor;
 use Overblog\GraphQLBundle\Tests\Functional\TestCase;
 
+use function array_keys;
+
 final class InheritanceTest extends TestCase
 {
     /** @var array */
@@ -93,6 +95,23 @@ final class InheritanceTest extends TestCase
             ],
             $this->config['ChangeEventInput']
         );
+    }
+
+    public function testGeneratedTypesRegisteredAsServicesAreResolved(): void
+    {
+        $container = static::$kernel->getContainer();
+        $class = 'Overblog\\GraphQLBundle\\Inheritance\\__DEFINITIONS__\\QueryType';
+
+        // a private service of the container
+        $this->assertArrayHasKey($class, $container->getRemovedIds());
+
+        $typeResolver = $container->get('overblog_graphql.type_resolver');
+        $this->assertInstanceOf($class, $typeResolver->resolve('Query'));
+        $this->assertSame(
+            ['id' => $class, 'aliases' => ['Query'], 'alias' => 'Query', 'generated' => true],
+            $typeResolver->getSolutionOptions('Query')
+        );
+        $this->assertSame(['period', 'bar', 'sayHello'], array_keys($typeResolver->resolve('Query')->getFields()));
     }
 
     public function testDecoratorTypeShouldRemovedFromFinalConfig(): void

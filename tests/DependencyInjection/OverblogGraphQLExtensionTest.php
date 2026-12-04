@@ -144,6 +144,15 @@ final class OverblogGraphQLExtensionTest extends TestCase
         $this->load(['document_cache' => 'app.cache.graphql', 'services' => ['executor' => 'app.executor']]);
     }
 
+    public function testVisibilityOptionsOfTheDefinitions(): void
+    {
+        $container = $this->load([]);
+        $this->assertFalse($container->getParameter('overblog_graphql.generated_types_as_services'));
+
+        $container = $this->load(['definitions' => ['generated_types_as_services' => true]]);
+        $this->assertTrue($container->getParameter('overblog_graphql.generated_types_as_services'));
+    }
+
     private function load(array $config): ContainerBuilder
     {
         $container = new ContainerBuilder();
