@@ -22,12 +22,16 @@ use Overblog\GraphQLBundle\EventListener\ClassLoaderListener;
 use Overblog\GraphQLBundle\EventListener\DebugListener;
 use Overblog\GraphQLBundle\EventListener\ErrorHandlerListener;
 use Overblog\GraphQLBundle\EventListener\ErrorLoggerListener;
+use Overblog\GraphQLBundle\Executor\Executor as DefaultExecutor;
 use Overblog\GraphQLBundle\Request\Executor;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\FileLocator;
+use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
+use Symfony\Component\DependencyInjection\Parameter;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
@@ -56,6 +60,7 @@ final class OverblogGraphQLExtension extends Extension
         $this->setCompilerCacheWarmer($config, $container);
         $this->registerForAutoconfiguration($container);
         $this->setDefaultFieldResolver($config, $container);
+        $this->setDocumentCache($config, $container);
 
         $container->setParameter($this->getAlias().'.schemas', array_keys($config['definitions']['schema']));
         $container->setParameter($this->getAlias().'.config', $config);
@@ -109,6 +114,39 @@ final class OverblogGraphQLExtension extends Extension
         $container->setAlias($this->getAlias().'.default_field_resolver', $config['definitions']['default_field_resolver']);
     }
 
+    private function setDocumentCache(array $config, ContainerBuilder $container): void
+    {
+        $cacheConfig = $config['document_cache'];
+
+        if (null === $cacheConfig['pool']) {
+            return;
+        }
+
+        if (DefaultExecutor::class !== $config['services']['executor']) {
+            throw new InvalidConfigurationException(sprintf(
+                'The "%1$s.document_cache" option is a feature of the default executor: it cannot be used with "%2$s" as "%1$s.services.executor".',
+                $this->getAlias(),
+                $config['services']['executor']
+            ));
+        }
+
+        // null: decided by the TypeGeneratorPass, which knows the types
+        $container->setParameter($this->getAlias().'.document_cache_validation', $cacheConfig['validation']);
+
+        $container->getDefinition(DefaultExecutor::class)
+            ->setArguments([
+                // the pool is only created when a document is executed
+                new ServiceClosureArgument(new Reference($cacheConfig['pool'])),
+                // Documents are validated against the schemas of one build of the container: everything
+                // they are made of (configuration, classes, libraries) may differ in the next one.
+                new Parameter('container.build_id'),
+                $cacheConfig['validation'] ?? false,
+                $cacheConfig['lifetime'],
+                $cacheConfig['max_document_length'],
+                new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+            ]);
+    }
+
     private function setCompilerCacheWarmer(array $config, ContainerBuilder $container): void
     {
         $container->register(CompileCacheWarmer::class)
@@ -123,13 +161,18 @@ final class OverblogGraphQLExtension extends Extension
     private function setClassLoaderListener(array $config, ContainerBuilder $container): void
     {
         $container->setParameter($this->getAlias().'.use_classloader_listener', $config['definitions']['use_classloader_listener']);
+        // Same location as TypeGenerator::getClassesMap(); null disables class map loading on kernel boot.
+        $classMapFile = $config['definitions']['use_classloader_listener']
+            ? ($config['definitions']['cache_dir'] ?? '%kernel.cache_dir%/overblog/graphql-bundle/__definitions__').'/__classes.map'
+            : null;
+        $container->setParameter($this->getAlias().'.classes_map_file', $classMapFile);
         if ($config['definitions']['use_classloader_listener']) {
             $definition = $container->register(
                 $this->getAlias().'.event_listener.classloader_listener',
                 ClassLoaderListener::class
             );
             $definition->setPublic(true);
-            $definition->setArguments([new Reference($this->getAlias().'.cache_compiler')]);
+            $definition->setArguments([null, $classMapFile]);
             $definition->addTag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'load', 'priority' => 255]);
             $definition->addTag('kernel.event_listener', ['event' => 'console.command', 'method' => 'load', 'priority' => 255]);
         }
@@ -141,6 +184,8 @@ final class OverblogGraphQLExtension extends Extension
         $container->setParameter($this->getAlias().'.class_namespace', $config['definitions']['class_namespace']);
         $container->setParameter($this->getAlias().'.cache_dir', $config['definitions']['cache_dir']);
         $container->setParameter($this->getAlias().'.cache_dir_permissions', $config['definitions']['cache_dir_permissions']);
+        $container->setParameter($this->getAlias().'.expose_types_config_parameter', $config['definitions']['expose_types_config_parameter']);
+        $container->setParameter($this->getAlias().'.generated_types_as_services', $config['definitions']['generated_types_as_services']);
         $container->setParameter($this->getAlias().'.argument_class', $config['definitions']['argument_class']);
     }
 

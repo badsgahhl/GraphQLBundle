@@ -7,6 +7,7 @@ namespace Overblog\GraphQLBundle\Definition;
 use Closure;
 
 use function func_get_args;
+use function func_num_args;
 
 final class ArgumentFactory
 {
@@ -29,13 +30,31 @@ final class ArgumentFactory
 
     public function wrapResolverArgs(callable $resolver): Closure
     {
-        return function () use ($resolver) {
-            $args = func_get_args();
-            if (isset($args[1]) && !$args[1] instanceof ArgumentInterface) {
-                $args[1] = $this->create($args[1]);
+        $className = $this->className;
+
+        // Called once per resolved field: the common call shape ($value, $args, $context, $info)
+        // is handled without func_get_args() / argument unpacking.
+        return static function ($value = null, $args = null, $context = null, $info = null) use ($resolver, $className) {
+            if (4 === func_num_args() && null !== $args) {
+                if (!$args instanceof ArgumentInterface) {
+                    /** @var ArgumentInterface $arguments */
+                    $arguments = new $className();
+                    $arguments->exchangeArray($args);
+                    $args = $arguments;
+                }
+
+                return $resolver($value, $args, $context, $info);
             }
 
-            return $resolver(...$args);
+            $funcArgs = func_get_args();
+            if (isset($funcArgs[1]) && !$funcArgs[1] instanceof ArgumentInterface) {
+                /** @var ArgumentInterface $arguments */
+                $arguments = new $className();
+                $arguments->exchangeArray($funcArgs[1]);
+                $funcArgs[1] = $arguments;
+            }
+
+            return $resolver(...$funcArgs);
         };
     }
 }

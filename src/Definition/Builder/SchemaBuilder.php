@@ -52,6 +52,7 @@ final class SchemaBuilder
             $extensions[] = new ValidatorExtension();
         }
         $schema->setExtensions($extensions);
+        $schema->setName($name);
 
         return $schema;
     }

@@ -1,3 +1,84 @@
+UPGRADE FROM 1.10 to 1.11
+=========================
+
+Nothing to do for an application that only configures the bundle and writes types, resolvers and
+mutations. What follows concerns code that extends the bundle. See also
+[Performance](docs/performance/index.md).
+
+### Generated types are not services any more
+
+Every generated type used to be a private service tagged `overblog_graphql.type`, with its class as
+id. They are now handed to the type resolver as one map and created when a query needs them.
+
+A service referring to a generated type by its id, or a compiler pass listing the services tagged
+`overblog_graphql.type` to find the generated types, needs the services back:
+
+```yaml
+overblog_graphql:
+    definitions:
+        generated_types_as_services: true
+```
+
+### The `overblog_graphql_types.config` parameter is removed from the container
+
+The processed configuration of all types is handed to the type generator in a packed form as soon
+as it is known. The parameter is not set any more: neither for the compiler passes running after
+the configuration was parsed, nor in the compiled container.
+
+It is kept automatically when a service definition, a binding, an autoconfiguration rule or another
+parameter refers to it as `%overblog_graphql_types.config%`. Code reading it with
+`getParameter()` (a compiler pass, a service given the parameter bag) needs:
+
+```yaml
+overblog_graphql:
+    definitions:
+        expose_types_config_parameter: true
+```
+
+### Arguments of `TypeGenerator`
+
+The first argument of `Overblog\GraphQLBundle\Generator\TypeGenerator` is the configuration of the
+types as an array, as before, or the string `Overblog\GraphQLBundle\Generator\TypesConfigPacker::pack()`
+makes of it. A definition of the service overriding this argument is left alone.
+
+### Resolvers are told about tagged services and generated types in one call
+
+`TypeResolver`, `QueryResolver` and `MutationResolver` get everything known when the container is
+compiled through `setSolutionsLocator()` (and `setGeneratedTypes()` for the type resolver) instead of
+one `addSolution()` call each. `addSolution()` still works, and the last registration of an id or of
+an alias still wins.
+
+Nothing changes when the resolver service is decorated, is replaced by a class that does not extend
+the resolver of the bundle, or is extended by a class overriding `addSolution()`: such a resolver gets
+one `addSolution()` call per solution as before, and the generated types as tagged services.
+
+Not covered: a class extending a resolver of the bundle and overriding `hasSolution()`,
+`getSolution()` or `getSolutionOptions()` without overriding `addSolution()` is not asked about the
+solutions registered at compile time when they are looked up through `resolve()`.
+
+### Field definitions of a loaded type are deferred
+
+After a type went through the config processors and the `graphql.type_loaded` listeners, its
+`fields` thunk returns one closure per field instead of one array per field, so that only the fields
+a query uses are built. Config processors and `graphql.type_loaded` listeners still get arrays.
+
+Code calling `$type->config['fields']()` later on has to use `$type->getFields()` or:
+
+```php
+use Overblog\GraphQLBundle\Definition\LazyFields;
+
+$fields = LazyFields::unwrap($type->config['fields']());
+```
+
+### Smaller changes
+
+* `Overblog\GraphQLBundle\Definition\Type\ExtensibleSchema` has two new methods, `getName()` and
+  `setName()`: a class extending it must not declare incompatible ones.
+* `Overblog\GraphQLBundle\Executor\Executor` takes optional constructor arguments (document cache).
+* The type generator only writes the files whose content changed and removes the ones it does not
+  expect from its directory: do not keep other files in `definitions.cache_dir`.
+* When several types are invalid, the one reported first may be another one.
+
 UPGRADE FROM 0.14 to 1.0
 =========================
 

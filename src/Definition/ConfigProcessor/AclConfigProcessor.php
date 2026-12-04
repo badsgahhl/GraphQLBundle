@@ -30,13 +30,13 @@ final class AclConfigProcessor implements ConfigProcessorInterface
             throw new UserWarning('Access denied to this field.');
         };
 
-        foreach ($fields as &$field) {
+        foreach ($fields as $fieldName => $field) {
             if (is_array($field) && isset($field['access']) && true !== $field['access']) {
                 $accessChecker = $field['access'];
                 if (false === $accessChecker) {
-                    $field['resolve'] = $deniedAccess;
+                    $fields[$fieldName]['resolve'] = $deniedAccess;
                 } elseif (is_callable($accessChecker)) {
-                    $field['resolve'] = function ($value, $args, $context, ResolveInfo $info) use ($field, $accessChecker, $accessResolver, $defaultResolver) {
+                    $fields[$fieldName]['resolve'] = function ($value, $args, $context, ResolveInfo $info) use ($field, $accessChecker, $accessResolver, $defaultResolver) {
                         $resolverCallback = self::findFieldResolver($field, $info, $defaultResolver);
 
                         return $accessResolver->resolve($accessChecker, $resolverCallback, [$value, $args, $context, $info], $field['useStrictAccess'] ?? true);
