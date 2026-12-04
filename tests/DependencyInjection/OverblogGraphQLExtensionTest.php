@@ -163,9 +163,11 @@ final class OverblogGraphQLExtensionTest extends TestCase
     {
         // by default as before, the new behaviour is opt-in
         $container = $this->load([]);
+        $this->assertTrue($container->getParameter('overblog_graphql.expose_types_config_parameter'));
         $this->assertTrue($container->getParameter('overblog_graphql.generated_types_as_services'));
 
-        $container = $this->load(['definitions' => ['generated_types_as_services' => false]]);
+        $container = $this->load(['definitions' => ['expose_types_config_parameter' => false, 'generated_types_as_services' => false]]);
+        $this->assertFalse($container->getParameter('overblog_graphql.expose_types_config_parameter'));
         $this->assertFalse($container->getParameter('overblog_graphql.generated_types_as_services'));
     }
 

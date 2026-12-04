@@ -32,7 +32,8 @@ overblog_graphql:
         debug: false
     definitions:
         config_validation: true
-        # the test apps run the opt-in path; the inheritance app keeps the default
+        # the test apps run the opt-in paths; the inheritance app keeps the defaults
+        expose_types_config_parameter: false
         generated_types_as_services: false
         mappings:
             auto_discover: false
