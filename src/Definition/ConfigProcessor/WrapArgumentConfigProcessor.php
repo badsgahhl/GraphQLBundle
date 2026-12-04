@@ -41,9 +41,9 @@ final class WrapArgumentConfigProcessor implements ConfigProcessorInterface
 
     private function wrapFieldsArgument(array $fields): array
     {
-        foreach ($fields as &$field) {
+        foreach ($fields as $fieldName => $field) {
             if (is_array($field) && isset($field['resolve']) && is_callable($field['resolve'])) {
-                $field['resolve'] = $this->argumentFactory->wrapResolverArgs($field['resolve']);
+                $fields[$fieldName]['resolve'] = $this->argumentFactory->wrapResolverArgs($field['resolve']);
             }
         }
 

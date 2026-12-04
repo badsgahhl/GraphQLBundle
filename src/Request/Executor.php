@@ -132,7 +132,12 @@ class Executor
     {
         $schema = $this->getSchema($schemaName);
         /** @var string $schemaName */
-        $schemaName = array_search($schema, $this->schemas);
+        // strict: a loose comparison would compare whole schema object graphs when several schemas are loaded
+        $schemaName = array_search($schema, $this->schemas, true);
+        if (false === $schemaName) {
+            // not one of the registered instances (getSchema() was overridden): the first one equal to it, as before
+            $schemaName = array_search($schema, $this->schemas);
+        }
 
         $executorArgumentsEvent = $this->preExecute(
             $schemaName,
