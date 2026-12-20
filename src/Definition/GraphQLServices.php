@@ -6,6 +6,7 @@ namespace Overblog\GraphQLBundle\Definition;
 
 use GraphQL\Type\Definition\ResolveInfo;
 use GraphQL\Type\Definition\Type;
+use Overblog\GraphQLBundle\Resolver\FluentResolverInterface;
 use Overblog\GraphQLBundle\Validator\InputValidator;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 
@@ -14,6 +15,18 @@ use Symfony\Component\DependencyInjection\ServiceLocator;
  */
 final class GraphQLServices extends ServiceLocator
 {
+    // Resolved once: these are hit for every resolved field / type reference. Whatever services were
+    // registered under these names, they only have to offer resolve().
+
+    /** @var FluentResolverInterface|null */
+    private $queryResolver;
+
+    /** @var FluentResolverInterface|null */
+    private $mutationResolver;
+
+    /** @var FluentResolverInterface|null */
+    private $typeResolver;
+
     /**
      * @param mixed ...$args
      *
@@ -21,7 +34,7 @@ final class GraphQLServices extends ServiceLocator
      */
     public function query(string $alias, ...$args)
     {
-        return $this->get('queryResolver')->resolve([$alias, $args]);
+        return ($this->queryResolver ??= $this->get('queryResolver'))->resolve([$alias, $args]);
     }
 
     /**
@@ -31,7 +44,7 @@ final class GraphQLServices extends ServiceLocator
      */
     public function mutation(string $alias, ...$args)
     {
-        return $this->get('mutationResolver')->resolve([$alias, $args]);
+        return ($this->mutationResolver ??= $this->get('mutationResolver'))->resolve([$alias, $args]);
     }
 
     /**
@@ -43,7 +56,7 @@ final class GraphQLServices extends ServiceLocator
      */
     public function getType(string $typeName): ?Type
     {
-        return $this->get('typeResolver')->resolve($typeName);
+        return ($this->typeResolver ??= $this->get('typeResolver'))->resolve($typeName);
     }
 
     /**
