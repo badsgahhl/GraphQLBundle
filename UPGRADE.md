@@ -355,7 +355,7 @@ Upgrading:
 
 ### Relay Paginator, Connections & Edges
 
--   Following the [paginator update](docs/helpers/relay-paginator.md) and the use of interfaces for Relay Connection & Edge, getters & setters must be use to manipulate Connection, Edge and PageInfo Properties
+-   Following the [paginator update](docs/relay/connections.md) and the use of interfaces for Relay Connection & Edge, getters & setters must be use to manipulate Connection, Edge and PageInfo Properties
 
 Before :
 
@@ -627,7 +627,7 @@ Here is how this can be done in 0.11:
 
 **Before 0.11** all types was declare as non detected types, this was not the correct way of declaring types.
 This could lead to some performances issues or/and wrong types public exposition (in introspection query).
-[See webonyx/graphql-php documentations for more details](http://webonyx.github.io/graphql-php/type-system/schema/#configuration-options)
+[See webonyx/graphql-php documentations for more details](https://webonyx.github.io/graphql-php/schema-definition/#configuration-options)
 
 **Since 0.11** Non detect types should be explicitly declared
 
@@ -683,7 +683,7 @@ Here is how this can be fixed:
 `Overblog\GraphQLBundle\Event\ExecutorContextEvent::setExecutorContext` method has been removed as `context`
 is now an `ArrayObject`. When using `graphql.executor.context` listener the value will now be accessible only
 in `context` variables and not in `rootValue`. `context` and `rootValue` have been separated, if you need to
-use `rootValue` see [event documentation for more details](Resources/doc/events/index.md).
+use `rootValue` see [event documentation for more details](docs/events.md).
 
 **Before 0.11**
 `context` and `rootValue` were of type `array` with same value so `$context === $info->rootValue` and
@@ -698,7 +698,7 @@ Uploaded files is no longer accessible under `$info->rootValue['request_files']`
 ### Change fluent resolvers id
 
 The use of class name as prefix of fluent resolver id removes the possibility to use same class as 2 different services.
-See issue [#296](https://github.com/overblog/GraphQLBundle/issues/296) for more detail
+See issue 296 in the project's issue tracker for more detail
 Because of this, in v0.11 we are using service id as prefix (like in Symfony 4.1)...
 
 Example:
@@ -730,6 +730,6 @@ UPGRADE FROM 0.9 to 0.10
   We've dropped support for Symfony 2.8 and 3.0
 
 Upgrading your Symfony version:
-- [Upgrading to Symfony 3.0](https://github.com/symfony/symfony/blob/master/UPGRADE-3.0.md)
-- [Upgrading to Symfony 3.1](https://github.com/symfony/symfony/blob/master/UPGRADE-3.1.md)
+- [Upgrading to Symfony 3.0](https://github.com/symfony/symfony/blob/3.4/UPGRADE-3.0.md)
+- [Upgrading to Symfony 3.1](https://github.com/symfony/symfony/blob/3.4/UPGRADE-3.1.md)
 
