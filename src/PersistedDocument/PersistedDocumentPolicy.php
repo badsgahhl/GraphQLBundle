@@ -10,6 +10,7 @@ use Overblog\GraphQLBundle\PersistedDocument\Exception\PersistedDocumentExceptio
 use Overblog\GraphQLBundle\PersistedDocument\Loader\PersistedDocumentLoaderInterface;
 use Overblog\GraphQLBundle\PersistedDocument\Reader\DocumentReferenceReaderInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -24,6 +25,7 @@ final class PersistedDocumentPolicy
     /** @var iterable<DocumentReferenceReaderInterface> */
     private iterable $readers;
     private RegisteredDocuments $registeredDocuments;
+    private EventDispatcherInterface $dispatcher;
     private string $rejectionMessage;
     private string $rejectionCode;
     private int $rejectionStatusCode;
@@ -40,6 +42,7 @@ final class PersistedDocumentPolicy
         Closure $loader,
         iterable $readers,
         RegisteredDocuments $registeredDocuments,
+        EventDispatcherInterface $dispatcher,
         string $rejectionMessage,
         string $rejectionCode,
         int $rejectionStatusCode,
@@ -50,6 +53,7 @@ final class PersistedDocumentPolicy
         $this->loader = $loader;
         $this->readers = $readers;
         $this->registeredDocuments = $registeredDocuments;
+        $this->dispatcher = $dispatcher;
         $this->rejectionMessage = $rejectionMessage;
         $this->rejectionCode = $rejectionCode;
         $this->rejectionStatusCode = $rejectionStatusCode;
@@ -69,11 +73,13 @@ final class PersistedDocumentPolicy
         }
 
         return new PersistedDocumentGuard(
+            $request,
             $this->schemaName,
             $mode,
             ($this->loader)(),
             $this->readers,
             $this->registeredDocuments,
+            $this->dispatcher,
             new PersistedDocumentException($this->rejectionMessage, $this->rejectionCode, $this->rejectionStatusCode),
             $this->logger
         );

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Overblog\GraphQLBundle\Tests\Functional\PersistedDocument;
 
 use PHPUnit\Framework\Attributes\DataProviderExternal;
+use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 
 use function json_encode;
@@ -99,7 +100,7 @@ final class DocumentIdTest extends PersistedDocumentTestCase
         $this->assertBody($error('The request refers to different documents.'), self::postJson($client, ['documentId' => 'hello.v1'] + self::apollo(self::hash('Hello'))), 400);
     }
 
-    private function upload(\Symfony\Bundle\FrameworkBundle\KernelBrowser $client, array $operations, array $map, string $uri = '/'): void
+    private function upload(KernelBrowser $client, array $operations, array $map, string $uri = '/'): void
     {
         $client->request(
             'POST',

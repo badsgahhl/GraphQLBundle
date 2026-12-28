@@ -20,6 +20,7 @@ use Overblog\GraphQLBundle\Error\ExceptionConverter;
 use Overblog\GraphQLBundle\Error\ExceptionConverterInterface;
 use Overblog\GraphQLBundle\Error\UserWarning;
 use Overblog\GraphQLBundle\Event\Events;
+use Overblog\GraphQLBundle\EventListener\AdHocDocumentLoggerListener;
 use Overblog\GraphQLBundle\EventListener\ClassLoaderListener;
 use Overblog\GraphQLBundle\EventListener\DebugListener;
 use Overblog\GraphQLBundle\EventListener\ErrorHandlerListener;
@@ -177,6 +178,10 @@ final class OverblogGraphQLExtension extends Extension
         $prefix = $this->getAlias().'.persisted_documents';
         $container->register(RegisteredDocuments::class)->addTag('kernel.reset', ['method' => 'reset']);
 
+        $container->register(AdHocDocumentLoggerListener::class)
+            ->setArguments([new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE)])
+            ->addTag('kernel.event_listener', ['event' => Events::PERSISTED_DOCUMENT_AD_HOC, 'method' => 'onAdHocDocument']);
+
         $policies = [];
         foreach ($schemas as $schemaName => $schemaConfig) {
             $schemaName = (string) $schemaName;
@@ -204,6 +209,7 @@ final class OverblogGraphQLExtension extends Extension
                 new ServiceClosureArgument(new Reference($loaderId)),
                 $readers,
                 new Reference(RegisteredDocuments::class),
+                new Reference(EventDispatcherInterface::class),
                 $schemaConfig['rejection']['message'],
                 $schemaConfig['rejection']['code'],
                 $schemaConfig['rejection']['status_code'],

@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Overblog\GraphQLBundle\PersistedDocument;
 
+use Overblog\GraphQLBundle\Event\Events;
+use Overblog\GraphQLBundle\Event\PersistedDocumentEvent;
 use Overblog\GraphQLBundle\PersistedDocument\Exception\PersistedDocumentException;
 use Overblog\GraphQLBundle\PersistedDocument\Loader\PersistedDocumentLoaderInterface;
 use Overblog\GraphQLBundle\PersistedDocument\Reader\DocumentReferenceReaderInterface;
 use Overblog\GraphQLBundle\Request\ParserInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 use function is_string;
@@ -18,12 +22,14 @@ use function is_string;
  */
 final class PersistedDocumentGuard
 {
+    private Request $request;
     private string $schemaName;
     private PersistedDocumentMode $mode;
     private PersistedDocumentLoaderInterface $loader;
     /** @var iterable<DocumentReferenceReaderInterface> */
     private iterable $readers;
     private RegisteredDocuments $registeredDocuments;
+    private EventDispatcherInterface $dispatcher;
     private PersistedDocumentException $rejection;
     private ?LoggerInterface $logger;
 
@@ -32,19 +38,23 @@ final class PersistedDocumentGuard
      * @param PersistedDocumentException                 $rejection the only answer when the mode is "enforce", whatever is wrong
      */
     public function __construct(
+        Request $request,
         string $schemaName,
         PersistedDocumentMode $mode,
         PersistedDocumentLoaderInterface $loader,
         iterable $readers,
         RegisteredDocuments $registeredDocuments,
+        EventDispatcherInterface $dispatcher,
         PersistedDocumentException $rejection,
         ?LoggerInterface $logger = null
     ) {
+        $this->request = $request;
         $this->schemaName = $schemaName;
         $this->mode = $mode;
         $this->loader = $loader;
         $this->readers = $readers;
         $this->registeredDocuments = $registeredDocuments;
+        $this->dispatcher = $dispatcher;
         $this->rejection = $rejection;
         $this->logger = $logger;
     }
@@ -67,9 +77,11 @@ final class PersistedDocumentGuard
         }
         $query = $params[ParserInterface::PARAM_QUERY] ?? null;
 
+        $reference = null;
+        $document = null;
+
         try {
             $reference = $this->readReference($params);
-            $document = null;
 
             if (null !== $reference) {
                 if (null !== $query && !(is_string($query) && $reference->isHashOf($query))) {
@@ -82,6 +94,8 @@ final class PersistedDocumentGuard
                 }
             }
         } catch (PersistedDocumentException $e) {
+            $this->dispatch(Events::PERSISTED_DOCUMENT_NOT_FOUND, $params, $reference, true, $e->getMessage());
+
             throw $this->isEnforced() ? $this->rejection : $e;
         }
 
@@ -89,6 +103,8 @@ final class PersistedDocumentGuard
             return $this->acceptAdHocDocument($params, $query);
         }
 
+        /** @var DocumentReference $reference */
+        $this->dispatch(Events::PERSISTED_DOCUMENT_RESOLVED, $params, $reference);
         $this->registeredDocuments->add($this->schemaName, $document);
         $params[ParserInterface::PARAM_QUERY] = $document;
 
@@ -102,7 +118,11 @@ final class PersistedDocumentGuard
      */
     private function acceptAdHocDocument(array $params, mixed $query): array
     {
+        $reference = is_string($query) ? DocumentReference::fromDocument($query) : null;
+
         if ($this->isEnforced()) {
+            $this->dispatch(Events::PERSISTED_DOCUMENT_AD_HOC, $params, $reference, true);
+
             throw $this->rejection;
         }
 
@@ -110,7 +130,29 @@ final class PersistedDocumentGuard
             throw new BadRequestHttpException(null === $query ? 'Must provide query parameter' : 'The query parameter must be a string');
         }
 
+        if (PersistedDocumentMode::Log === $this->mode) {
+            $this->dispatch(Events::PERSISTED_DOCUMENT_AD_HOC, $params, $reference);
+        }
+
         return $params;
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     */
+    private function dispatch(string $eventName, array $params, ?DocumentReference $reference, bool $rejected = false, ?string $reason = null): void
+    {
+        $operationName = $params[ParserInterface::PARAM_OPERATION_NAME] ?? null;
+
+        $this->dispatcher->dispatch(new PersistedDocumentEvent(
+            $this->request,
+            $this->schemaName,
+            $this->mode,
+            null === $reference ? null : $reference->getId(),
+            is_string($operationName) ? $operationName : null,
+            $rejected,
+            $reason
+        ), $eventName);
     }
 
     private function isEnforced(): bool
