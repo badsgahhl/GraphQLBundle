@@ -30,6 +30,7 @@ use Overblog\GraphQLBundle\PersistedDocument\Loader\JsonManifestLoader;
 use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentMode;
 use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentPolicy;
 use Overblog\GraphQLBundle\PersistedDocument\Reader\ApolloPersistedQueryReader;
+use Overblog\GraphQLBundle\PersistedDocument\Reader\DocumentIdReader;
 use Overblog\GraphQLBundle\PersistedDocument\RegisteredDocuments;
 use Overblog\GraphQLBundle\Request\Executor;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
@@ -190,15 +191,18 @@ final class OverblogGraphQLExtension extends Extension
                 )]);
             }
 
+            $readers = [new Definition(ApolloPersistedQueryReader::class, [$schemaConfig['accept_apollo_format']])];
+            if ($schemaConfig['accept_document_id']) {
+                $readers[] = new Definition(DocumentIdReader::class);
+            }
+
             $policyId = sprintf('%s.policy.%s', $prefix, $schemaName);
             $container->register($policyId, PersistedDocumentPolicy::class)->setArguments([
                 $schemaName,
                 $schemaConfig['mode'],
                 // services are only created for requests that need them
                 new ServiceClosureArgument(new Reference($loaderId)),
-                [
-                    new Definition(ApolloPersistedQueryReader::class, [$schemaConfig['accept_apollo_format']]),
-                ],
+                $readers,
                 new Reference(RegisteredDocuments::class),
                 $schemaConfig['rejection']['message'],
                 $schemaConfig['rejection']['code'],
