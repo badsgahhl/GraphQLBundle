@@ -23,6 +23,7 @@ final class ModesTest extends PersistedDocumentTestCase
 
         $this->assertBody(['data' => ['hello' => 'world']], self::postJson($client, self::apollo(self::hash('Hello'))));
         $this->assertBody(['data' => ['hello' => 'world']], self::postJson($client, self::apollo(strtoupper(self::hash('Hello')))));
+        $this->assertBody(['data' => ['hello' => 'world']], self::postJson($client, self::apollo('sha256:'.self::hash('Hello'))));
         $this->assertBody(['data' => ['hello' => 'world']], self::get($client, self::apollo(self::hash('Hello'))));
         // in the second manifest
         $this->assertBody(['data' => ['hashed' => 'world']], self::postJson($client, self::apollo(self::hash('HelloMobileHashed', 'mobile'))));

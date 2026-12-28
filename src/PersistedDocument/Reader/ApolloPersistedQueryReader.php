@@ -11,7 +11,6 @@ use Overblog\GraphQLBundle\Request\ParserInterface;
 use function is_array;
 use function is_string;
 use function json_decode;
-use function preg_match;
 
 /**
  * {"extensions": {"persistedQuery": {"version": 1, "sha256Hash": "<hex>"}}}.
@@ -55,11 +54,13 @@ final class ApolloPersistedQueryReader implements DocumentReferenceReaderInterfa
             throw PersistedDocumentException::notSupported();
         }
 
+        // graphql-codegen puts "sha256:" in front of the hash it adds to the documents of the client
         $hash = $persistedQuery['sha256Hash'] ?? null;
-        if (!is_string($hash) || 1 !== preg_match('/^[0-9a-f]{64}$/Di', $hash)) {
+        $reference = is_string($hash) ? DocumentReference::fromId($hash) : null;
+        if (null === $reference || !$reference->isHash()) {
             throw PersistedDocumentException::invalid('The hash of the persisted query is not valid.');
         }
 
-        return DocumentReference::fromId($hash);
+        return $reference;
     }
 }

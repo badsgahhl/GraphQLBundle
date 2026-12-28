@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Overblog\GraphQLBundle\Tests\Functional\PersistedDocument;
 
+use Overblog\GraphQLBundle\Request\Executor;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 
@@ -39,6 +40,10 @@ final class BypassAttemptsTest extends PersistedDocumentTestCase
         );
 
         $this->assertRejected($client->getResponse());
+        // nor is the schema built
+        /** @var Executor $requestExecutor */
+        $requestExecutor = static::getContainer()->get('overblog_graphql.request_executor');
+        $this->assertSame([], (fn () => $this->schemas)->call($requestExecutor));
     }
 
     public static function requests(): iterable
@@ -84,7 +89,6 @@ final class BypassAttemptsTest extends PersistedDocumentTestCase
         yield 'ID with a null byte' => ['POST', [], self::JSON, $json(['documentId' => "hello.v1\0"])];
         yield 'path' => ['POST', [], self::JSON, $json(['documentId' => '../../manifest/web.json'])];
         yield 'opaque ID in the format of Apollo' => ['POST', [], self::JSON, $json(self::apollo('increment.v1'))];
-        yield 'prefix in the format of Apollo' => ['POST', [], self::JSON, $json(self::apollo('sha256:'.$id))];
         foreach ([2, 0, '1', 1.5, true, null] as $version) {
             yield sprintf('version %s', $json($version)) => ['POST', [], self::JSON, $json(self::apollo($id, $version))];
         }

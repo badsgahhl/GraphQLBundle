@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Overblog\GraphQLBundle\Tests\Functional\PersistedDocument;
 
+use GraphQL\Executor\ExecutionResult;
 use Overblog\GraphQLBundle\Event\Events;
 use Overblog\GraphQLBundle\Event\ExecutorArgumentsEvent;
+use Overblog\GraphQLBundle\Executor\ExecutorInterface;
+use Overblog\GraphQLBundle\Request\Executor;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
@@ -61,6 +64,25 @@ final class DocumentCacheTest extends PersistedDocumentTestCase
         $this->assertSame([self::document('Hello')], $documents);
         // not a registered document
         $this->assertSame(0, self::countCachedDocuments());
+    }
+
+    /**
+     * The interface of the executor is the same: it is given a string.
+     */
+    public function testCustomExecutor(): void
+    {
+        $client = self::client('enforce');
+        $executor = $this->createMock(ExecutorInterface::class);
+        $executor->expects($this->once())
+            ->method('execute')
+            ->with($this->anything(), $this->anything(), self::document('Hello'))
+            ->willReturn(new ExecutionResult(['custom' => true]));
+        /** @var Executor $requestExecutor */
+        $requestExecutor = static::getContainer()->get('overblog_graphql.request_executor');
+        $requestExecutor->setExecutor($executor);
+
+        $this->assertBody(['data' => ['custom' => true]], self::postJson($client, ['documentId' => self::hash('Hello')]));
+        $this->assertRejected(self::postJson($client, ['query' => '{ hello }']));
     }
 
     private static function countEntries(): int
