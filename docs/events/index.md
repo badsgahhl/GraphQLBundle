@@ -187,6 +187,14 @@ class TypeDecorator
 }
 ```
 
+Persisted documents
+-------------------
+
+*Events:* `graphql.persisted_document.resolved`, `graphql.persisted_document.not_found`,
+`graphql.persisted_document.ad_hoc`
+
+Used to know which operations refer to a registered document, see [persisted documents](../security/persisted-documents.md#events).
+
 Schema Compiled
 ----------------
 

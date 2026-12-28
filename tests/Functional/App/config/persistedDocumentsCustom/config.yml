@@ -1,0 +1,60 @@
+imports:
+    - { resource: ../persistedDocuments/config.yml }
+
+services:
+    app.host_mode_resolver:
+        class: Overblog\GraphQLBundle\Tests\Functional\PersistedDocument\HostModeResolver
+
+    app.header_mode_resolver:
+        class: Overblog\GraphQLBundle\Tests\Functional\PersistedDocument\HeaderModeResolver
+        public: true
+
+    app.persisted_document_loader:
+        class: Overblog\GraphQLBundle\Tests\Functional\PersistedDocument\CustomLoader
+
+    app.error_listener:
+        class: Overblog\GraphQLBundle\Tests\Functional\PersistedDocument\ErrorListener
+        public: true
+        tags:
+            - { name: kernel.event_listener, event: graphql.error_formatting, method: onErrorFormatting }
+
+overblog_graphql:
+    definitions:
+        schema:
+            internal:
+                persisted_documents:
+                    accept_apollo_format: false
+                    rejection: { status_code: 403, code: FORBIDDEN, message: 'No.' }
+            custom:
+                query: Query
+                persisted_documents:
+                    mode: allow
+                    loader: app.persisted_document_loader
+                    accept_apollo_format: false
+                    accept_document_id: true
+                    client_headers: { name: X-App, version: [X-App-Version, X-Build] }
+            host:
+                query: Query
+                mutation: Mutation
+                persisted_documents:
+                    mode_resolver: app.host_mode_resolver
+                    manifests: '%kernel.project_dir%/config/persistedDocuments/manifest/web.json'
+            header:
+                query: Query
+                mutation: Mutation
+                persisted_documents:
+                    mode_resolver: app.header_mode_resolver
+                    manifests: '%kernel.project_dir%/config/persistedDocuments/manifest/web.json'
+            not_a_resolver:
+                query: Query
+                persisted_documents:
+                    mode_resolver: app.error_listener
+                    manifests: '%kernel.project_dir%/config/persistedDocuments/manifest/web.json'
+            neutral:
+                query: Query
+                mutation: Mutation
+                persisted_documents:
+                    mode: '%env(GRAPHQL_PERSISTED_MODE)%'
+                    manifests: '%kernel.project_dir%/config/persistedDocuments/manifest/web.json'
+                    neutral_errors: true
+                    max_ad_hoc_tokens: 20

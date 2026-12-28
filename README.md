@@ -85,6 +85,7 @@ Documentation
   - [Limiting query depth](docs/security/limiting-query-depth.md)
   - [Query complexity analysis](docs/security/query-complexity-analysis.md)
   - [Disable introspection](docs/security/disable_introspection.md)
+  - [Persisted documents](docs/security/persisted-documents.md)
 - [Errors handling](docs/error-handling/index.md)
 - [Events](docs/events/index.md)
 - [Profiler](docs/profiler/index.md)

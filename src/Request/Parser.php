@@ -19,12 +19,16 @@ final class Parser implements ParserInterface
 {
     use UploadParserTrait;
 
-    public function parse(Request $request): array
+    /**
+     * @param bool $withReferences also returns the parameters that may refer to a persisted document,
+     *                             in which case "query" is neither required nor checked
+     */
+    public function parse(Request $request, bool $withReferences = false): array
     {
         // Extracts the GraphQL request parameters
         $parsedBody = $this->getParsedBody($request);
 
-        return $this->getParams($request, $parsedBody);
+        return $this->getParams($request, $parsedBody, $withReferences);
     }
 
     /**
@@ -79,8 +83,11 @@ final class Parser implements ParserInterface
     /**
      * Gets the GraphQL parameters from the request.
      */
-    private function getParams(Request $request, array $data = []): array
+    private function getParams(Request $request, array $data = [], bool $withReferences = false): array
     {
+        // "0" is a valid ID
+        $documentId = $data[static::PARAM_DOCUMENT_ID] ?? null;
+
         // Add default request parameters
         $data = array_filter($data) + [
             static::PARAM_QUERY => null,
@@ -98,7 +105,7 @@ final class Parser implements ParserInterface
         $operationName = $queryParameters[static::PARAM_OPERATION_NAME] ?? $data[static::PARAM_OPERATION_NAME];
 
         // `query` parameter is mandatory.
-        if (empty($query)) {
+        if (empty($query) && !$withReferences) {
             throw new BadRequestHttpException('Must provide query parameter');
         }
 
@@ -112,10 +119,17 @@ final class Parser implements ParserInterface
             }
         }
 
-        return [
+        $params = [
             static::PARAM_QUERY => $query,
             static::PARAM_VARIABLES => $variables,
             static::PARAM_OPERATION_NAME => $operationName,
         ];
+
+        if ($withReferences) {
+            $params[static::PARAM_EXTENSIONS] = $queryParameters[static::PARAM_EXTENSIONS] ?? $data[static::PARAM_EXTENSIONS] ?? null;
+            $params[static::PARAM_DOCUMENT_ID] = $queryParameters[static::PARAM_DOCUMENT_ID] ?? $documentId;
+        }
+
+        return $params;
     }
 }

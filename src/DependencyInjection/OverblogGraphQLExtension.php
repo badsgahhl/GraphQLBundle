@@ -8,8 +8,12 @@ use Closure;
 use GraphQL\Error\UserError;
 use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema;
+use InvalidArgumentException;
 use Overblog\GraphQLBundle\CacheWarmer\CompileCacheWarmer;
+use Overblog\GraphQLBundle\CacheWarmer\PersistedDocumentsCacheWarmer;
+use Overblog\GraphQLBundle\Command\ValidatePersistedDocumentsCommand;
 use Overblog\GraphQLBundle\Config\Processor\BuilderProcessor;
+use Overblog\GraphQLBundle\Controller\GraphController;
 use Overblog\GraphQLBundle\Definition\Builder\SchemaBuilder;
 use Overblog\GraphQLBundle\Definition\Resolver\MutationInterface;
 use Overblog\GraphQLBundle\Definition\Resolver\QueryInterface;
@@ -18,23 +22,40 @@ use Overblog\GraphQLBundle\Error\ExceptionConverter;
 use Overblog\GraphQLBundle\Error\ExceptionConverterInterface;
 use Overblog\GraphQLBundle\Error\UserWarning;
 use Overblog\GraphQLBundle\Event\Events;
+use Overblog\GraphQLBundle\EventListener\AdHocDocumentLoggerListener;
 use Overblog\GraphQLBundle\EventListener\ClassLoaderListener;
 use Overblog\GraphQLBundle\EventListener\DebugListener;
 use Overblog\GraphQLBundle\EventListener\ErrorHandlerListener;
 use Overblog\GraphQLBundle\EventListener\ErrorLoggerListener;
 use Overblog\GraphQLBundle\Executor\Executor as DefaultExecutor;
+use Overblog\GraphQLBundle\PersistedDocument\Loader\ChainLoader;
+use Overblog\GraphQLBundle\PersistedDocument\Loader\DumpedManifestLoader;
+use Overblog\GraphQLBundle\PersistedDocument\Loader\JsonManifestLoader;
+use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentMode;
+use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentPolicy;
+use Overblog\GraphQLBundle\PersistedDocument\Reader\ApolloPersistedQueryReader;
+use Overblog\GraphQLBundle\PersistedDocument\Reader\DocumentIdReader;
+use Overblog\GraphQLBundle\PersistedDocument\RegisteredDocuments;
 use Overblog\GraphQLBundle\Request\Executor;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\FileLocator;
+use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
 use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
+use Symfony\Component\DependencyInjection\Compiler\ServiceLocatorTagPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
 use Symfony\Component\DependencyInjection\Parameter;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
+use function array_filter;
+use function array_key_exists;
+use function array_keys;
+use function array_map;
+use function array_values;
 use function realpath;
 use function sprintf;
 
@@ -61,6 +82,7 @@ final class OverblogGraphQLExtension extends Extension
         $this->registerForAutoconfiguration($container);
         $this->setDefaultFieldResolver($config, $container);
         $this->setDocumentCache($config, $container);
+        $this->setPersistedDocuments($config, $container);
 
         $container->setParameter($this->getAlias().'.schemas', array_keys($config['definitions']['schema']));
         $container->setParameter($this->getAlias().'.config', $config);
@@ -145,6 +167,112 @@ final class OverblogGraphQLExtension extends Extension
                 $cacheConfig['max_document_length'],
                 new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
             ]);
+    }
+
+    private function setPersistedDocuments(array $config, ContainerBuilder $container): void
+    {
+        $schemas = array_filter(array_map(
+            static fn (array $schema): ?array => $schema['persisted_documents'] ?? null,
+            $config['definitions']['schema']
+        ));
+
+        if ([] === $schemas) {
+            return;
+        }
+
+        $prefix = $this->getAlias().'.persisted_documents';
+        $container->register(RegisteredDocuments::class)->addTag('kernel.reset', ['method' => 'reset']);
+
+        $container->register(AdHocDocumentLoggerListener::class)
+            ->setArguments([new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE)])
+            ->addTag('kernel.event_listener', ['event' => Events::PERSISTED_DOCUMENT_AD_HOC, 'method' => 'onAdHocDocument'])
+            ->addTag('kernel.event_listener', ['event' => Events::PERSISTED_DOCUMENT_NOT_FOUND, 'method' => 'onDocumentNotFound']);
+
+        if (null !== $config['document_cache']['pool']) {
+            $container->getDefinition(DefaultExecutor::class)->setArgument('$registeredDocuments', new Reference(RegisteredDocuments::class));
+        }
+
+        $loaders = [];
+        $policies = [];
+        foreach ($schemas as $schemaName => $schemaConfig) {
+            $schemaName = (string) $schemaName;
+            $mode = array_key_exists('mode', $schemaConfig) ? $schemaConfig['mode'] : PersistedDocumentMode::Disabled->value;
+            $this->checkPersistedDocumentMode($mode, $schemaName, $container);
+
+            $sourceId = $schemaConfig['loader'];
+            if (null === $sourceId) {
+                $sourceId = sprintf('%s.manifests.%s', $prefix, $schemaName);
+                $container->register($sourceId, ChainLoader::class)->setArguments([array_map(
+                    static fn (string $file): Definition => new Definition(JsonManifestLoader::class, [$file]),
+                    array_values($schemaConfig['manifests'])
+                )]);
+            }
+
+            $loaderId = sprintf('%s.loader.%s', $prefix, $schemaName);
+            $container->register($loaderId, DumpedManifestLoader::class)->setArguments([
+                new ServiceClosureArgument(new Reference($sourceId)),
+                '%kernel.cache_dir%/'.PersistedDocumentsCacheWarmer::DIRECTORY,
+                new Parameter('container.build_id'),
+                '%kernel.debug%',
+                new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+            ]);
+            $loaders[$schemaName] = new Reference($loaderId);
+
+            $readers = [new Definition(ApolloPersistedQueryReader::class, [$schemaConfig['accept_apollo_format']])];
+            if ($schemaConfig['accept_document_id']) {
+                $readers[] = new Definition(DocumentIdReader::class);
+            }
+
+            $policyId = sprintf('%s.policy.%s', $prefix, $schemaName);
+            $container->register($policyId, PersistedDocumentPolicy::class)->setArguments([
+                $schemaName,
+                $mode,
+                // services are only created for requests that need them
+                new ServiceClosureArgument(new Reference($loaderId)),
+                $readers,
+                new Reference(RegisteredDocuments::class),
+                new Reference(EventDispatcherInterface::class),
+                $schemaConfig['rejection']['message'],
+                $schemaConfig['rejection']['code'],
+                $schemaConfig['rejection']['status_code'],
+                null === $schemaConfig['mode_resolver'] ? null : new ServiceClosureArgument(new Reference($schemaConfig['mode_resolver'])),
+                $schemaConfig['neutral_errors'],
+                $schemaConfig['max_ad_hoc_tokens'],
+                new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                $schemaConfig['client_headers'],
+            ]);
+            $policies[$schemaName] = new Reference($policyId);
+        }
+
+        $container->register(PersistedDocumentsCacheWarmer::class)
+            ->setArguments([new IteratorArgument($loaders)])
+            ->addTag('kernel.cache_warmer');
+
+        $container->register(ValidatePersistedDocumentsCommand::class)
+            ->setPublic(true)
+            ->setArguments([new Reference(Executor::class), new IteratorArgument($loaders)])
+            ->addTag('console.command', ['command' => 'graphql:persisted-documents:validate']);
+
+        $container->getDefinition(GraphController::class)
+            ->setArgument('$persistedDocumentPolicies', ServiceLocatorTagPass::register($container, $policies));
+    }
+
+    /**
+     * The value of an environment variable is only known, and checked, when a request comes.
+     */
+    private function checkPersistedDocumentMode(mixed $mode, string $schemaName, ContainerBuilder $container): void
+    {
+        $usedEnvs = [];
+        $container->resolveEnvPlaceholders($mode, null, $usedEnvs);
+        if ([] !== $usedEnvs) {
+            return;
+        }
+
+        try {
+            PersistedDocumentMode::parse($mode, $schemaName);
+        } catch (InvalidArgumentException $e) {
+            throw new InvalidConfigurationException($e->getMessage(), 0, $e);
+        }
     }
 
     private function setCompilerCacheWarmer(array $config, ContainerBuilder $container): void

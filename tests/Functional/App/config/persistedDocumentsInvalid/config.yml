@@ -1,0 +1,20 @@
+imports:
+    - { resource: ../persistedDocumentsCustom/config.yml }
+
+overblog_graphql:
+    definitions:
+        schema:
+            internal:
+                persisted_documents:
+                    manifests: '%kernel.project_dir%/config/persistedDocuments/manifest/invalid.json'
+            missing:
+                query: Query
+                persisted_documents:
+                    mode: '%env(GRAPHQL_PERSISTED_MODE)%'
+                    manifests: '%kernel.cache_dir%/missing.json'
+                    rejection: { status_code: 200 }
+            types:
+                query: Query
+                persisted_documents:
+                    mode: enforce
+                    manifests: '%kernel.project_dir%/config/persistedDocuments/manifest/types.json'

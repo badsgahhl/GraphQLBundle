@@ -1,0 +1,86 @@
+Query:
+    type: object
+    config:
+        fields:
+            hello:
+                type: String!
+                resolve: 'world'
+            greeting:
+                type: String!
+                args:
+                    input: { type: 'GreetingInput!' }
+                resolve: '@="Hello " ~ args["input"]["name"]'
+            fail:
+                type: String
+                args:
+                    message: { type: 'String!' }
+                resolve: '@=call("Overblog\\GraphQLBundle\\Tests\\Functional\\PersistedDocument\\PersistedDocumentTestCase::throwUserError", [args["message"]])'
+            secret:
+                type: String
+                access: "@=hasRole('ROLE_ADMIN')"
+                resolve: 'treasure'
+            items:
+                type: '[Item!]!'
+                args:
+                    first: { type: Int }
+                complexity: '@=(args["first"] ? args["first"] : 50) * childrenComplexity'
+                resolve: '@=[{"name": "one"}]'
+
+Item:
+    type: object
+    config:
+        fields:
+            name: { type: String! }
+            parent:
+                type: Item
+                resolve: '@={"name": "parent"}'
+
+Color:
+    type: enum
+    config:
+        values:
+            INTERNAL_RED: { value: red }
+
+GreetingInput:
+    type: input-object
+    config:
+        fields:
+            name: { type: String! }
+            internalNote: { type: String }
+            color: { type: Color }
+            date: { type: Date }
+
+Date:
+    type: custom-scalar
+    config:
+        scalarType: '@=newObject("Overblog\\GraphQLBundle\\Tests\\Functional\\PersistedDocument\\DateType")'
+
+Upload:
+    type: custom-scalar
+    config:
+        scalarType: '@=newObject("Overblog\\GraphQLBundle\\Upload\\Type\\GraphQLUploadType")'
+
+Mutation:
+    type: object
+    config:
+        fields:
+            increment:
+                type: Int!
+                resolve: '@=call("Overblog\\GraphQLBundle\\Tests\\Functional\\PersistedDocument\\PersistedDocumentTestCase::increment")'
+            upload:
+                type: String!
+                args:
+                    file: { type: 'Upload!' }
+                resolve: '@=args["file"].getClientOriginalName()'
+
+InternalQuery:
+    type: object
+    config:
+        name: Query
+        fields:
+            hello:
+                type: Int!
+                resolve: 42
+            internalOnly:
+                type: String!
+                resolve: 'internal'

@@ -20,6 +20,7 @@ use Symfony\Component\Config\Definition\Builder\ScalarNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
 
+use function array_key_exists;
 use function array_keys;
 use function is_array;
 use function is_bool;
@@ -225,9 +226,103 @@ final class Configuration implements ConfigurationInterface
                         ->defaultValue([])
                         ->prototype('scalar')->end()
                     ->end()
+                    ->append($this->persistedDocumentsSection())
                 ->end()
             ->end()
         ->end();
+
+        return $node;
+    }
+
+    private function persistedDocumentsSection(): ArrayNodeDefinition
+    {
+        $builder = new TreeBuilder('persisted_documents');
+
+        /** @var ArrayNodeDefinition $node */
+        $node = $builder->getRootNode();
+
+        // No default value: without this key nothing changes, not even the parameters of the container.
+        // @phpstan-ignore-next-line
+        $node
+            ->info('Execute documents registered ahead of time, referenced by their ID or hash (see docs/security/persisted-documents.md).')
+            ->children()
+                // not an enum node: it rejects environment variables
+                ->scalarNode('mode')
+                    ->info('disabled, allow (documents of clients are accepted too), log (same as allow, they are reported) or enforce (they are rejected). It can be an environment variable. "disabled" when there is neither a mode nor a resolver.')
+                ->end()
+                ->scalarNode('mode_resolver')
+                    ->info('Instead of a mode: id of a service implementing PersistedDocumentModeResolverInterface, which gives the mode of each request.')
+                    ->defaultNull()
+                ->end()
+                ->scalarNode('loader')
+                    ->info('Id of a service implementing PersistedDocumentLoaderInterface.')
+                    ->defaultNull()
+                ->end()
+                ->arrayNode('manifests')
+                    ->info('JSON files with a document by ID, instead of a loader.')
+                    ->beforeNormalization()->castToArray()->end()
+                    ->prototype('scalar')->cannotBeEmpty()->end()
+                ->end()
+                ->booleanNode('accept_apollo_format')
+                    ->info('Read the hash from extensions.persistedQuery, the format of the persisted queries of Apollo.')
+                    ->defaultTrue()
+                ->end()
+                ->booleanNode('accept_document_id')
+                    ->info('Read the ID from the documentId parameter. This format is not settled, it may change.')
+                    ->defaultTrue()
+                ->end()
+                // not a boolean node: it does not accept null
+                ->scalarNode('neutral_errors')
+                    ->info('Replace the messages of graphql-php that describe the schema. By default (null), only when the mode is "enforce".')
+                    ->defaultNull()
+                    ->validate()
+                        ->ifTrue(static fn ($v) => null !== $v && !is_bool($v))
+                        ->thenInvalid('The neutral errors must be true, false or null, got %s.')
+                    ->end()
+                ->end()
+                ->scalarNode('max_ad_hoc_tokens')
+                    ->info('Documents that are not registered and have more tokens than this are refused before they are parsed, null for no limit.')
+                    ->defaultNull()
+                    ->validate()
+                        ->ifTrue(static fn ($v) => null !== $v && (!is_int($v) || $v < 1))
+                        ->thenInvalid('The number of tokens must be greater than 0 or null, got %s.')
+                    ->end()
+                ->end()
+                ->arrayNode('client_headers')
+                    ->info('Headers with the name and the version of the client, for the events and the log. The first one that is sent counts.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->arrayNode('name')
+                            ->beforeNormalization()->castToArray()->end()
+                            ->prototype('scalar')->cannotBeEmpty()->end()
+                            ->defaultValue(['apollographql-client-name', 'graphql-client-name'])
+                        ->end()
+                        ->arrayNode('version')
+                            ->beforeNormalization()->castToArray()->end()
+                            ->prototype('scalar')->cannotBeEmpty()->end()
+                            ->defaultValue(['apollographql-client-version', 'graphql-client-version'])
+                        ->end()
+                    ->end()
+                ->end()
+                ->arrayNode('rejection')
+                    ->info('The only answer to operations that are not accepted when the mode is "enforce".')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('message')->defaultValue('The request is not valid.')->cannotBeEmpty()->end()
+                        ->scalarNode('code')->defaultValue('BAD_REQUEST')->cannotBeEmpty()->end()
+                        ->integerNode('status_code')->defaultValue(400)->min(200)->max(599)->end()
+                    ->end()
+                ->end()
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $v): bool => (null === $v['loader']) === ([] === $v['manifests']))
+                ->thenInvalid('Persisted documents need either a "loader" or "manifests", got %s.')
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $v): bool => null !== $v['mode_resolver'] && array_key_exists('mode', $v))
+                ->thenInvalid('The mode of persisted documents is either a "mode" or given by a "mode_resolver", got %s.')
+            ->end()
+        ;
 
         return $node;
     }

@@ -16,6 +16,8 @@ interface ParserInterface
     public const PARAM_QUERY = 'query';
     public const PARAM_VARIABLES = 'variables';
     public const PARAM_OPERATION_NAME = 'operationName';
+    public const PARAM_EXTENSIONS = 'extensions';
+    public const PARAM_DOCUMENT_ID = 'documentId';
 
     /**
      * Parses the HTTP request and extracts the GraphQL request parameters.

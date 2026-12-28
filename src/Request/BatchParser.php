@@ -9,6 +9,7 @@ use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 use function array_filter;
 use function explode;
+use function is_array;
 use function is_string;
 use function json_decode;
 use function json_encode;
@@ -29,7 +30,11 @@ final class BatchParser implements ParserInterface
         self::PARAM_VARIABLES => null,
     ];
 
-    public function parse(Request $request): array
+    /**
+     * @param bool $withReferences also accepts queries that refer to a persisted document, "query" is then
+     *                             neither required nor checked
+     */
+    public function parse(Request $request, bool $withReferences = false): array
     {
         // Extracts the GraphQL request parameters
         $queries = $this->getParsedBody($request);
@@ -39,6 +44,18 @@ final class BatchParser implements ParserInterface
         }
 
         foreach ($queries as $i => &$query) {
+            if ($withReferences) {
+                if (!is_array($query)) {
+                    throw new BadRequestHttpException(sprintf('%s is not a valid query', json_encode($query)));
+                }
+
+                // "0" is a valid ID
+                $documentId = $query[static::PARAM_DOCUMENT_ID] ?? null;
+                $query = [static::PARAM_DOCUMENT_ID => $documentId] + array_filter($query) + self::QUERIES_DEFAULT_VALUE;
+
+                continue;
+            }
+
             $query = array_filter($query) + self::QUERIES_DEFAULT_VALUE;
 
             if (!is_string($query[static::PARAM_QUERY])) {

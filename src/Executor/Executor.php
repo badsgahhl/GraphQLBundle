@@ -26,6 +26,7 @@ use GraphQL\Validator\Rules\QuerySecurityRule;
 use GraphQL\Validator\Rules\ValidationRule;
 use Overblog\GraphQLBundle\Definition\Type\ExtensibleSchema;
 use Overblog\GraphQLBundle\Executor\Promise\PromiseAdapterInterface;
+use Overblog\GraphQLBundle\PersistedDocument\RegisteredDocuments;
 use Psr\Cache\CacheItemInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Log\LoggerInterface;
@@ -70,6 +71,7 @@ final class Executor implements ExecutorInterface
     private ?int $cacheLifetime;
     private int $maxDocumentLength;
     private ?LoggerInterface $logger;
+    private ?RegisteredDocuments $registeredDocuments;
 
     /**
      * @var (Closure(DisableIntrospection): bool)|null
@@ -77,9 +79,10 @@ final class Executor implements ExecutorInterface
     private static ?Closure $introspectionIsDisabled = null;
 
     /**
-     * @param CacheItemPoolInterface|(Closure(): CacheItemPoolInterface)|null $documentCache   when set, parsed documents are cached between requests
-     * @param string                                                          $cacheNamespace  must change whenever the schemas may have changed; validation is not cached without it
-     * @param bool                                                            $cacheValidation also skip the validation rules that only depend on the schema for cached documents
+     * @param CacheItemPoolInterface|(Closure(): CacheItemPoolInterface)|null $documentCache       when set, parsed documents are cached between requests
+     * @param string                                                          $cacheNamespace      must change whenever the schemas may have changed; validation is not cached without it
+     * @param bool                                                            $cacheValidation     also skip the validation rules that only depend on the schema for cached documents
+     * @param RegisteredDocuments|null                                        $registeredDocuments documents known ahead of time: stored the first time they come, whatever their length
      */
     public function __construct(
         $documentCache = null,
@@ -87,7 +90,8 @@ final class Executor implements ExecutorInterface
         bool $cacheValidation = true,
         ?int $cacheLifetime = null,
         int $maxDocumentLength = 16384,
-        ?LoggerInterface $logger = null
+        ?LoggerInterface $logger = null,
+        ?RegisteredDocuments $registeredDocuments = null
     ) {
         $this->documentCache = $documentCache instanceof CacheItemPoolInterface || $documentCache instanceof Closure ? $documentCache : null;
         $this->cacheNamespace = $cacheNamespace;
@@ -95,6 +99,7 @@ final class Executor implements ExecutorInterface
         $this->cacheLifetime = $cacheLifetime;
         $this->maxDocumentLength = $maxDocumentLength;
         $this->logger = $logger;
+        $this->registeredDocuments = $registeredDocuments;
     }
 
     /**
@@ -121,8 +126,11 @@ final class Executor implements ExecutorInterface
             );
         }
 
+        $schemaName = $schema instanceof ExtensibleSchema ? $schema->getName() : null;
+        $registered = null !== $this->registeredDocuments && null !== $schemaName && $this->registeredDocuments->has($schemaName, $requestString);
+
         if (null === $this->documentCache
-            || strlen($requestString) > $this->maxDocumentLength
+            || (!$registered && strlen($requestString) > $this->maxDocumentLength)
             || null === $pool = $this->getPool()
         ) {
             return $promiseAdapter->wait(GraphQL::promiseToExecute(...func_get_args()));
@@ -130,7 +138,6 @@ final class Executor implements ExecutorInterface
 
         // What validation says is only reused for the rules registered globally, and for a schema built
         // by the bundle in a known version of the application.
-        $schemaName = $schema instanceof ExtensibleSchema ? $schema->getName() : null;
         $cacheValidation = $this->cacheValidation && null === $validationRules && null !== $schemaName && '' !== $this->cacheNamespace;
 
         $schemaRules = null;
@@ -171,7 +178,8 @@ final class Executor implements ExecutorInterface
 
         $fromCache = null !== $document;
         if (!$fromCache) {
-            if (self::SEEN_ONCE !== $cached) {
+            // clients do not choose the registered documents: they cannot fill the pool with them
+            if (self::SEEN_ONCE !== $cached && !($registered && null === $cached)) {
                 if (self::NOT_CACHEABLE !== $cached) {
                     $this->save($pool, $item, self::SEEN_ONCE, true);
                 }
@@ -221,6 +229,18 @@ final class Executor implements ExecutorInterface
         }
 
         return $result;
+    }
+
+    /**
+     * The validation rules whose result only depends on the schema and the document.
+     *
+     * @internal
+     *
+     * @return list<ValidationRule>
+     */
+    public static function getSchemaRules(): array
+    {
+        return self::splitRules(DocumentValidator::allRules())[0];
     }
 
     private function getPool(): ?CacheItemPoolInterface

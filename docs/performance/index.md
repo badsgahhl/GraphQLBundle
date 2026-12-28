@@ -36,6 +36,8 @@ What is stored, and when:
 
 - A document is stored **the second time it comes** (within 10 minutes). Documents sent once,
   typically with values written in the document instead of variables, only leave a small marker.
+- A [registered document](../security/persisted-documents.md) referenced by its ID is stored the first
+  time, whatever its length: clients cannot choose it.
 - Only documents made of operations and fragments, without syntax or validation errors.
 - A stored document takes about 30 times its length (a 16 KB document: around 0.6 MB serialized).
   `max_document_length` bounds a single entry, the pool has to bound their number.

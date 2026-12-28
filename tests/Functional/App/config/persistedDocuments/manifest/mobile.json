@@ -1,0 +1,6 @@
+{
+    "hello.v1": "query HelloMobile { mobile: hello }",
+    "increment.v1": "mutation IncrementMobile { increment }",
+    "0": "query Zero { zero: hello }",
+    "sha256:f1fc195ad1249586f7496efa5293c112ef8816b291ce00d25cb6117ae99ad3dc": "query HelloMobileHashed { hashed: hello }"
+}
