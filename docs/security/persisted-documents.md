@@ -99,10 +99,15 @@ expect to send the request again with the document (`PersistedQueryNotFound`, co
 
 ### When the mode is "enforce"
 
-Every operation that is not executed gets the same answer, to the byte: a document without ID, an
-unknown ID, a document that is not the one of the ID, a format that is not accepted. Neither
+In a well-formed request, every operation whose document is not accepted gets the same answer, to the
+byte: a document without ID, an unknown ID, a document that is not the one of the ID, a format that is not
+accepted. Neither
 `message` nor `code` tells which mechanism refuses it, use the [events](#events) to find out. In a
 batch, only the operations concerned get this error, in a response with the status 200.
+
+A malformed request (invalid JSON, a batch that is not a list of objects or has another content type than
+JSON or multipart) fails earlier, with the usual error of the framework. It says nothing about documents
+or IDs.
 
 The status is 400 by default: the request is wrong, and proxies and monitoring see it. Use 200 if your
 clients expect it for every GraphQL error. **Do not use 401 or 403**: many clients take them as a problem
