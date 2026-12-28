@@ -1,0 +1,12 @@
+{
+    "3f710a83decac3d21ddeae7bd265d8c5a48749226d23327b5dfd7031f406a987": "query Hello { hello }",
+    "23fbb3d2955495245a75ce0f3363764a3da771a546eb48d4159c63a09104ff06": "query Greeting($input: GreetingInput!) { greeting(input: $input) }",
+    "31b0785cf4692be72b9c3bf9a1f5b24b100796025693fd97875edd62c8c64316": "query Fail($message: String!) { fail(message: $message) }",
+    "a3220f7f0822fef3e2da09a965d1decf46149bbc9ee3f99436286d092f3bdcfc": "query Secret { secret }",
+    "512b228280e847082fe491bb007ead724724f7b40dceecefa72ef81c18b0dc0b": "query Items($first: Int) { items(first: $first) { name } }",
+    "1abf5230d49522613716de9883fce62449df19a25ec11f6433ac2963c5c0d989": "query TooDeep { items(first: 1) { parent { parent { parent { parent { name } } } } } }",
+    "ab51c50246641e75ca00c4e3714e201d6b141750c2dc4cabd80afb954d663c7f": "mutation Increment { increment }",
+    "f93c15afd9b28a49dc6e69a53d0331c36ae53f9869f3c9db38e73a5ce2293e97": "mutation Upload($file: Upload!) { upload(file: $file) }",
+    "126b9c793457d3f32053a0f836fb2ba2424ed8089b315b7b8e4715014858f8bb": "query First { hello } query Second { second: hello } mutation Third { increment }",
+    "9c21c35b82b301ec8b75afc260b3e896533c78d6ef622f925ce0ab1771d50337": "query Outdated { helo }"
+}

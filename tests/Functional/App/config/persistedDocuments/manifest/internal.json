@@ -1,0 +1,5 @@
+{
+    "sha256:3f710a83decac3d21ddeae7bd265d8c5a48749226d23327b5dfd7031f406a987": "query Hello { hello }",
+    "sha256:7f9cb7d4bcbda6c7f5e6711d1754b1434eb8cb080eb1939f22818625a584ff48": "query InternalOnly { internalOnly }",
+    "hello.v1": "query { other: hello }"
+}

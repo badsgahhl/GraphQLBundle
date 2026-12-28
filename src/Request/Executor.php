@@ -91,27 +91,33 @@ class Executor implements ResetInterface
             throw new RuntimeException('At least one schema should be declared.');
         }
 
-        if (null === $name) {
-            $name = isset($this->schemas['default']) || isset($this->schemaBuilders['default'])
-                ? 'default'
-                : array_key_first($this->schemaBuilders + $this->schemas);
-        }
+        $name = $this->getSchemaName($name);
 
         if (isset($this->schemas[$name])) {
             $schema = $this->schemas[$name];
         } elseif (isset($this->schemaBuilders[$name])) {
             $schema = call_user_func($this->schemaBuilders[$name]);
 
-            $this->addSchema((string) $name, $schema);
+            $this->addSchema($name, $schema);
         } else {
             throw new NotFoundHttpException(sprintf('Could not find "%s" schema.', $name));
         }
 
         if (null !== $this->typeResolver) {
-            $this->typeResolver->setCurrentSchemaName((string) $name);
+            $this->typeResolver->setCurrentSchemaName($name);
         }
 
         return $schema;
+    }
+
+    /**
+     * The name of the schema used for this name, null being the default one. Whether it exists is not checked.
+     */
+    public function getSchemaName(?string $name = null): string
+    {
+        return $name ?? (isset($this->schemas['default']) || isset($this->schemaBuilders['default'])
+            ? 'default'
+            : (string) array_key_first($this->schemaBuilders + $this->schemas));
     }
 
     public function getSchemasNames(): array

@@ -1,0 +1,40 @@
+imports:
+    - { resource: ../config.yml }
+
+parameters:
+    env(GRAPHQL_PERSISTED_MODE): enforce
+
+services:
+    app.graphql_document_cache:
+        class: Symfony\Component\Cache\Adapter\ArrayAdapter
+        public: true
+
+overblog_graphql:
+    document_cache: app.graphql_document_cache
+    security:
+        query_max_complexity: 20
+        query_max_depth: 3
+        enable_introspection: false
+    definitions:
+        class_namespace: "Overblog\\GraphQLBundle\\PersistedDocuments\\__DEFINITIONS__"
+        schema:
+            default:
+                query: Query
+                mutation: Mutation
+                persisted_documents:
+                    mode: '%env(GRAPHQL_PERSISTED_MODE)%'
+                    manifests:
+                        - '%kernel.project_dir%/config/persistedDocuments/manifest/web.json'
+                        - '%kernel.project_dir%/config/persistedDocuments/manifest/mobile.json'
+            internal:
+                query: InternalQuery
+                persisted_documents:
+                    mode: enforce
+                    manifests: '%kernel.project_dir%/config/persistedDocuments/manifest/internal.json'
+            open:
+                query: Query
+        mappings:
+            types:
+                -
+                    type: yaml
+                    dir: "%kernel.project_dir%/config/persistedDocuments/mapping"

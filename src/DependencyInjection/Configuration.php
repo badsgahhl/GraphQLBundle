@@ -13,6 +13,7 @@ use Overblog\GraphQLBundle\Error\ErrorHandler;
 use Overblog\GraphQLBundle\EventListener\ErrorLoggerListener;
 use Overblog\GraphQLBundle\Executor\Executor;
 use Overblog\GraphQLBundle\ExpressionLanguage\ExpressionLanguage;
+use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentMode;
 use Overblog\GraphQLBundle\Resolver\FieldResolver;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\EnumNodeDefinition;
@@ -225,9 +226,59 @@ final class Configuration implements ConfigurationInterface
                         ->defaultValue([])
                         ->prototype('scalar')->end()
                     ->end()
+                    ->append($this->persistedDocumentsSection())
                 ->end()
             ->end()
         ->end();
+
+        return $node;
+    }
+
+    private function persistedDocumentsSection(): ArrayNodeDefinition
+    {
+        $builder = new TreeBuilder('persisted_documents');
+
+        /** @var ArrayNodeDefinition $node */
+        $node = $builder->getRootNode();
+
+        // No default value: without this key nothing changes, not even the parameters of the container.
+        // @phpstan-ignore-next-line
+        $node
+            ->info('Execute documents registered ahead of time, referenced by their ID or hash (see docs/security/persisted-documents.md).')
+            ->children()
+                // not an enum node: it rejects environment variables
+                ->scalarNode('mode')
+                    ->info('disabled, allow (documents of clients are accepted too), log (same as allow, they are reported) or enforce (they are rejected). It can be an environment variable.')
+                    ->defaultValue(PersistedDocumentMode::Disabled->value)
+                ->end()
+                ->scalarNode('loader')
+                    ->info('Id of a service implementing PersistedDocumentLoaderInterface.')
+                    ->defaultNull()
+                ->end()
+                ->arrayNode('manifests')
+                    ->info('JSON files with a document by ID, instead of a loader.')
+                    ->beforeNormalization()->castToArray()->end()
+                    ->prototype('scalar')->cannotBeEmpty()->end()
+                ->end()
+                ->booleanNode('accept_apollo_format')
+                    ->info('Read the hash from extensions.persistedQuery, the format of the persisted queries of Apollo.')
+                    ->defaultTrue()
+                ->end()
+                ->arrayNode('rejection')
+                    ->info('The only answer to operations that are not accepted when the mode is "enforce".')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('message')->defaultValue('The request is not valid.')->cannotBeEmpty()->end()
+                        ->scalarNode('code')->defaultValue('BAD_REQUEST')->cannotBeEmpty()->end()
+                        ->integerNode('status_code')->defaultValue(400)->min(200)->max(599)->end()
+                    ->end()
+                ->end()
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $v): bool => (null === $v['loader']) === ([] === $v['manifests']))
+                ->thenInvalid('Persisted documents need either a "loader" or "manifests", got %s.')
+            ->end()
+        ;
 
         return $node;
     }

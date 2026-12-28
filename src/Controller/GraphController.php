@@ -7,9 +7,13 @@ namespace Overblog\GraphQLBundle\Controller;
 use GraphQL\Error\SyntaxError;
 use GraphQL\Language\Parser as GraphQLParser;
 use GraphQL\Utils\AST;
+use Overblog\GraphQLBundle\PersistedDocument\Exception\PersistedDocumentException;
+use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentGuard;
+use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentPolicy;
 use Overblog\GraphQLBundle\Request\BatchParser;
 use Overblog\GraphQLBundle\Request\Executor;
 use Overblog\GraphQLBundle\Request\Parser;
+use Psr\Container\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -26,19 +30,25 @@ final class GraphController
     private Parser $requestParser;
     private bool $shouldHandleCORS;
     private bool $useApolloBatchingMethod;
+    private ?ContainerInterface $persistedDocumentPolicies;
 
+    /**
+     * @param ContainerInterface|null $persistedDocumentPolicies the PersistedDocumentPolicy of the schemas that have one, by schema name
+     */
     public function __construct(
         BatchParser $batchParser,
         Executor $requestExecutor,
         Parser $requestParser,
         bool $shouldHandleCORS,
-        string $graphQLBatchingMethod
+        string $graphQLBatchingMethod,
+        ?ContainerInterface $persistedDocumentPolicies = null
     ) {
         $this->batchParser = $batchParser;
         $this->requestExecutor = $requestExecutor;
         $this->requestParser = $requestParser;
         $this->shouldHandleCORS = $shouldHandleCORS;
         $this->useApolloBatchingMethod = 'apollo' === $graphQLBatchingMethod;
+        $this->persistedDocumentPolicies = $persistedDocumentPolicies;
     }
 
     /**
@@ -73,6 +83,8 @@ final class GraphController
                     $response = new JsonResponse('', 200);
                     $response->setEncodingOptions(JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_PRESERVE_ZERO_FRACTION);
                     $response->setData($payload);
+                } catch (PersistedDocumentException $exception) {
+                    $response = new JsonResponse($exception->toArray(), $exception->getStatusCode());
                 } catch (MethodNotAllowedHttpException $exception) {
                     $response = new JsonResponse(['errors' => [['message' => $exception->getMessage()]]], 405, $exception->getHeaders());
                 }
@@ -107,16 +119,29 @@ final class GraphController
 
     private function processBatchQuery(Request $request, ?string $schemaName = null): array
     {
-        $queries = $this->batchParser->parse($request);
+        $guard = $this->getPersistedDocumentGuard($request, $schemaName);
+        $queries = null === $guard ? $this->batchParser->parse($request) : $this->batchParser->parse($request, true);
+        $rejections = [];
 
-        foreach ($queries as $query) {
+        foreach ($queries as $i => $query) {
+            if (null !== $guard) {
+                try {
+                    $queries[$i] = $query = $guard->resolve($query);
+                } catch (PersistedDocumentException $exception) {
+                    // the other queries are executed
+                    $rejections[$i] = $exception->toArray();
+
+                    continue;
+                }
+            }
+
             $this->denyNonQueryOperationOverGet($request, $query);
         }
 
         $payloads = [];
 
-        foreach ($queries as $query) {
-            $payload = $this->requestExecutor
+        foreach ($queries as $i => $query) {
+            $payload = $rejections[$i] ?? $this->requestExecutor
                 ->execute($schemaName, $query)
                 ->toArray();
             if (!$this->useApolloBatchingMethod) {
@@ -130,10 +155,33 @@ final class GraphController
 
     private function processNormalQuery(Request $request, ?string $schemaName = null): array
     {
-        $params = $this->requestParser->parse($request);
+        $guard = $this->getPersistedDocumentGuard($request, $schemaName);
+        if (null === $guard) {
+            $params = $this->requestParser->parse($request);
+        } else {
+            // before anything looks at the document: whether it can be executed over GET depends on it
+            $params = $guard->resolve($this->requestParser->parse($request, true));
+        }
         $this->denyNonQueryOperationOverGet($request, $params);
 
         return $this->requestExecutor->execute($schemaName, $params)->toArray();
+    }
+
+    private function getPersistedDocumentGuard(Request $request, ?string $schemaName): ?PersistedDocumentGuard
+    {
+        if (null === $this->persistedDocumentPolicies) {
+            return null;
+        }
+
+        $schemaName = $this->requestExecutor->getSchemaName($schemaName);
+        if (!$this->persistedDocumentPolicies->has($schemaName)) {
+            return null;
+        }
+
+        /** @var PersistedDocumentPolicy $policy */
+        $policy = $this->persistedDocumentPolicies->get($schemaName);
+
+        return $policy->guard($request);
     }
 
     private function denyNonQueryOperationOverGet(Request $request, array $params): void
