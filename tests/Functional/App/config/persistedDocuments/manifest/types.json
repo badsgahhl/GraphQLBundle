@@ -1,0 +1,7 @@
+{
+    "type": "type Query { hello: String }",
+    "fragment": "fragment F on Query { hello }",
+    "syntax": "{ hello",
+    "introspection": "{ __schema { types { name } } }",
+    "complexity": "query Items($first: Int!) { items(first: $first) { name } }"
+}

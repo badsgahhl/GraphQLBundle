@@ -10,6 +10,8 @@ use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema;
 use InvalidArgumentException;
 use Overblog\GraphQLBundle\CacheWarmer\CompileCacheWarmer;
+use Overblog\GraphQLBundle\CacheWarmer\PersistedDocumentsCacheWarmer;
+use Overblog\GraphQLBundle\Command\ValidatePersistedDocumentsCommand;
 use Overblog\GraphQLBundle\Config\Processor\BuilderProcessor;
 use Overblog\GraphQLBundle\Controller\GraphController;
 use Overblog\GraphQLBundle\Definition\Builder\SchemaBuilder;
@@ -30,6 +32,7 @@ use Overblog\GraphQLBundle\Executor\Executor as DefaultExecutor;
 use Overblog\GraphQLBundle\ExpressionLanguage\ExpressionLanguage;
 use Overblog\GraphQLBundle\PersistedDocument\Bypass\ExpressionBypass;
 use Overblog\GraphQLBundle\PersistedDocument\Loader\ChainLoader;
+use Overblog\GraphQLBundle\PersistedDocument\Loader\DumpedManifestLoader;
 use Overblog\GraphQLBundle\PersistedDocument\Loader\JsonManifestLoader;
 use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentMode;
 use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentPolicy;
@@ -39,6 +42,7 @@ use Overblog\GraphQLBundle\PersistedDocument\RegisteredDocuments;
 use Overblog\GraphQLBundle\Request\Executor;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\FileLocator;
+use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
 use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\Compiler\ServiceLocatorTagPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -185,19 +189,30 @@ final class OverblogGraphQLExtension extends Extension
             ->setArguments([new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE)])
             ->addTag('kernel.event_listener', ['event' => Events::PERSISTED_DOCUMENT_AD_HOC, 'method' => 'onAdHocDocument']);
 
+        $loaders = [];
         $policies = [];
         foreach ($schemas as $schemaName => $schemaConfig) {
             $schemaName = (string) $schemaName;
             $this->checkPersistedDocumentMode($schemaConfig['mode'], $schemaName, $container);
 
-            $loaderId = $schemaConfig['loader'];
-            if (null === $loaderId) {
-                $loaderId = sprintf('%s.loader.%s', $prefix, $schemaName);
-                $container->register($loaderId, ChainLoader::class)->setArguments([array_map(
+            $sourceId = $schemaConfig['loader'];
+            if (null === $sourceId) {
+                $sourceId = sprintf('%s.manifests.%s', $prefix, $schemaName);
+                $container->register($sourceId, ChainLoader::class)->setArguments([array_map(
                     static fn (string $file): Definition => new Definition(JsonManifestLoader::class, [$file]),
                     array_values($schemaConfig['manifests'])
                 )]);
             }
+
+            $loaderId = sprintf('%s.loader.%s', $prefix, $schemaName);
+            $container->register($loaderId, DumpedManifestLoader::class)->setArguments([
+                new ServiceClosureArgument(new Reference($sourceId)),
+                '%kernel.cache_dir%/'.PersistedDocumentsCacheWarmer::DIRECTORY,
+                new Parameter('container.build_id'),
+                '%kernel.debug%',
+                new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+            ]);
+            $loaders[$schemaName] = new Reference($loaderId);
 
             $readers = [new Definition(ApolloPersistedQueryReader::class, [$schemaConfig['accept_apollo_format']])];
             if ($schemaConfig['accept_document_id']) {
@@ -221,6 +236,15 @@ final class OverblogGraphQLExtension extends Extension
             ]);
             $policies[$schemaName] = new Reference($policyId);
         }
+
+        $container->register(PersistedDocumentsCacheWarmer::class)
+            ->setArguments([new IteratorArgument($loaders)])
+            ->addTag('kernel.cache_warmer');
+
+        $container->register(ValidatePersistedDocumentsCommand::class)
+            ->setPublic(true)
+            ->setArguments([new Reference(Executor::class), new IteratorArgument($loaders)])
+            ->addTag('console.command', ['command' => 'graphql:persisted-documents:validate']);
 
         $container->getDefinition(GraphController::class)
             ->setArgument('$persistedDocumentPolicies', ServiceLocatorTagPass::register($container, $policies));

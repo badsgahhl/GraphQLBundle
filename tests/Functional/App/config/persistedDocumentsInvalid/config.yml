@@ -1,0 +1,14 @@
+imports:
+    - { resource: ../persistedDocumentsBypass/config.yml }
+
+overblog_graphql:
+    definitions:
+        schema:
+            internal:
+                persisted_documents:
+                    manifests: '%kernel.project_dir%/config/persistedDocuments/manifest/invalid.json'
+            types:
+                query: Query
+                persisted_documents:
+                    mode: enforce
+                    manifests: '%kernel.project_dir%/config/persistedDocuments/manifest/types.json'

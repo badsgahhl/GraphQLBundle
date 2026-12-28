@@ -223,6 +223,18 @@ final class Executor implements ExecutorInterface
         return $result;
     }
 
+    /**
+     * The validation rules whose result only depends on the schema and the document.
+     *
+     * @internal
+     *
+     * @return list<ValidationRule>
+     */
+    public static function getSchemaRules(): array
+    {
+        return self::splitRules(DocumentValidator::allRules())[0];
+    }
+
     private function getPool(): ?CacheItemPoolInterface
     {
         if ($this->documentCache instanceof Closure) {
