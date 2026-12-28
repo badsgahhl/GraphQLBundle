@@ -38,6 +38,9 @@ overblog_graphql:
                     #     message: 'The request is not valid.'
                     #     code: BAD_REQUEST
                     #     status_code: 400
+                    # client_headers:
+                    #     name: [apollographql-client-name, graphql-client-name]
+                    #     version: [apollographql-client-version, graphql-client-version]
 ```
 
 Each schema has its own configuration: a schema without `persisted_documents` accepts any document,
@@ -92,6 +95,10 @@ unknown ID, a document that is not the one of the ID, a format that is not accep
 `message` nor `code` tells which mechanism refuses it, use the [events](#events) to find out. In a
 batch, only the operations concerned get this error, in a response with the status 200.
 
+The status is 400 by default: the request is wrong, and proxies and monitoring see it. Use 200 if your
+clients expect it for every GraphQL error. **Do not use 401 or 403**: many clients take them as a problem
+of authentication and log the user out or ask for a new token.
+
 What graphql-php says about invalid variables describes the input types (`Field "internalNot" is not
 defined by type "OrderInput". Did you mean "internalNote"?`). Those messages, and the ones about a
 registered document the schema does not accept anymore, become "The variables are not valid." and
@@ -101,7 +108,7 @@ the original error. These messages do not change:
 - errors of your resolvers;
 - the maximum depth and complexity, the name of the operation;
 - the message of a custom scalar that refuses a value with a `GraphQL\Error\UserError` (or another
-  exception for clients). With a `GraphQL\Error\Error` it is replaced, graphql-php uses this class too.
+  exception for clients). Only this message is sent, without the variable and the path around it. With a `GraphQL\Error\Error` it is replaced, graphql-php uses this class too.
 
 This makes the schema harder to discover, it does not make it secret:
 
@@ -129,6 +136,10 @@ Manifests are dumped as PHP files in the cache directory by `cache:warmup` and `
 the first request, so that they stay in the memory of OPcache. **A manifest changed after that is only
 read once the cache is cleared** (not in debug mode). A manifest with a mistake (a hash that is not the
 one of the document for instance) makes the command fail.
+
+If there is no dump and the cache directory cannot be written, the manifests are read by every request: it
+works, but it is slow, and a warning is logged. If a manifest is missing or not valid at that point, no
+document is available: `enforce` refuses every operation, and an error of the level "critical" is logged.
 
 Check that the documents match the schema before a deployment, for instance in the continuous
 integration. The command fails if one does not:
@@ -172,7 +183,10 @@ their length. When the mode is `enforce`, clients cannot fill the pool.
 Trusted callers
 ---------------
 
-`bypass` tells who may send any document although the mode is `enforce`, for instance GraphiQL or
+Tests and tools whose documents do not change do not need this: give them a manifest of their own, next to
+the ones of the other clients (only in the environments where they run).
+
+For the other ones, `bypass` tells who may send any document although the mode is `enforce`, for instance GraphiQL or
 tests. It is an [expression](../definitions/expression-language.md) with `request` and `schemaName`:
 
 ```yaml
@@ -182,7 +196,9 @@ bypass: "@=hasRole('ROLE_API_TOOLS')"
 or the ID of a service: an implementation of
 `Overblog\GraphQLBundle\PersistedDocument\Bypass\PersistedDocumentBypassInterface`, or a callable with
 the same arguments. Only `true` is a yes. Such a caller gets the behaviour of `allow`, with the
-original messages of errors. Do not decide from something anybody can send, like the name of the client.
+original messages of errors. Do not decide from something anybody can
+send, like the name of the client, nor from a role that normal users have: the endpoint would be open to
+each of them.
 
 Events
 ------
@@ -195,12 +211,12 @@ Events
 
 Listeners are given a `Overblog\GraphQLBundle\Event\PersistedDocumentEvent`: the request, the schema, the
 mode, the ID (the hash of a document sent without ID), the operation name, the name and version of
-the client (headers `apollographql-client-name` and `-version`, or `graphql-client-name` and
-`-version`), whether the operation is refused and why.
+the client (from the `client_headers`, cut to 255 bytes), whether the operation is refused and why.
 
 When the mode is `log`, the bundle writes documents that are not registered to the log with the level
 "notice": hash, operation name and client, but neither the document nor the variables, which may
-contain personal data. Everything but the schema and the hash is chosen by the client: check it before
+contain personal data. This tells which client, in which version, still sends documents: make sure
+that all of them send these headers before you rely on it. Everything but the schema and the hash is chosen by the client: check it before
 you write it somewhere.
 
 What is not covered
@@ -261,15 +277,44 @@ For the same reason, a client that uses the hash of graphql-codegen cannot fall 
 the modes `allow` and `log`: the hash it sends is not the one of the text it sends with it, so the
 second request is refused. Deploy the manifest before the client.
 
-### Hash of the printed document
+### graphql-codegen without the client preset
 
-If you write the manifest yourself, from the documents as the client prints them, compute the hash:
+The plugin `typed-document-node` does not write a manifest. Write it with a script from the documents it
+generates, which are the ones the client sends:
+
+```js
+// scripts/persisted-documents.mjs, run after graphql-codegen
+import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { print } from 'graphql';
+import * as generated from '../src/generated.ts';
+
+const manifest = {};
+for (const document of Object.values(generated)) {
+    // fragments are generated as documents too, only operations are sent
+    if (document?.kind === 'Document' && document.definitions.some(({ kind }) => kind === 'OperationDefinition')) {
+        const text = print(document);
+        manifest[`sha256:${createHash('sha256').update(text).digest('hex')}`] = text;
+    }
+}
+writeFileSync('persisted-documents.json', JSON.stringify(manifest, null, 4));
+```
+
+Node.js can import the TypeScript file since the version 22.18, if graphql-codegen writes `import type` (option
+`useTypeImports: true`) and no `enum`. Otherwise compile the file first.
+
+Here Apollo Client hashes the document it prints:
 
 ```ts
 import { createHash } from 'node:crypto'; // in a browser: crypto-hash
 
-createPersistedQueryLink({ sha256: (text) => createHash('sha256').update(text).digest('hex') });
+new PersistedQueryLink({ sha256: (text) => createHash('sha256').update(text).digest('hex') }); // Apollo Client 4
+createPersistedQueryLink({ sha256: (text) => createHash('sha256').update(text).digest('hex') }); // Apollo Client 3
 ```
 
-The text is the one of `print()` of `graphql`, once Apollo Client added `__typename` to every
-selection but the root. The document in the manifest must be the same to the byte.
+The hashes match, and the client can fall back to the document in the modes `allow` and `log`, provided that:
+
+- the script and the client use the same version of `graphql`, another one may print documents differently;
+- `__typename` is in the documents. `InMemoryCache` adds it to the documents sent with
+  `ApolloClient.query()`, which changes the hash: write it in the `.graphql` files, in every selection
+  but the root.
