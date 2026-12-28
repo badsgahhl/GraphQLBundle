@@ -8,7 +8,7 @@ use Overblog\GraphQLBundle\Event\Events;
 use Overblog\GraphQLBundle\Event\PersistedDocumentEvent;
 use Overblog\GraphQLBundle\EventListener\AdHocDocumentLoggerListener;
 use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentMode;
-use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Request;
@@ -86,14 +86,11 @@ final class EventsTest extends PersistedDocumentTestCase
 
     public function testNothingTheClientChoseIsWrittenToTheLogUnchecked(): void
     {
-        $logger = new class extends AbstractLogger {
-            public array $records = [];
-
-            public function log($level, $message, array $context = []): void
-            {
-                $this->records[] = [$level, $message, $context];
-            }
-        };
+        $records = [];
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->method('notice')->willReturnCallback(static function (string $message, array $context) use (&$records): void {
+            $records[] = [$message, $context];
+        });
         $listener = new AdHocDocumentLoggerListener($logger);
         $request = new Request([], ['query' => '{ user(email: "jane@example.com") }', 'variables' => ['a' => 'private']]);
         $request->headers->set('apollographql-client-name', '@scope/web app');
@@ -107,10 +104,10 @@ final class EventsTest extends PersistedDocumentTestCase
         $context = ['schema' => 'default', 'id' => 'sha256:abc', 'operation' => 'Hello', 'client' => '@scope/web app', 'client_version' => '(invalid)'];
         $message = 'A GraphQL document that is not persisted was executed.';
         $this->assertEquals([
-            ['notice', $message, $context],
-            ['notice', $message, ['operation' => '(invalid)'] + $context],
-        ], $logger->records);
-        $this->assertStringNotContainsString('private', (string) json_encode($logger->records));
+            [$message, $context],
+            [$message, ['operation' => '(invalid)'] + $context],
+        ], $records);
+        $this->assertStringNotContainsString('private', (string) json_encode($records));
     }
 
     private function listen(string $mode): KernelBrowser

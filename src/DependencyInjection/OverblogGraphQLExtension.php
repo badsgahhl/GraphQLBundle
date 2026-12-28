@@ -189,6 +189,10 @@ final class OverblogGraphQLExtension extends Extension
             ->setArguments([new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE)])
             ->addTag('kernel.event_listener', ['event' => Events::PERSISTED_DOCUMENT_AD_HOC, 'method' => 'onAdHocDocument']);
 
+        if (null !== $config['document_cache']['pool']) {
+            $container->getDefinition(DefaultExecutor::class)->setArgument('$registeredDocuments', new Reference(RegisteredDocuments::class));
+        }
+
         $loaders = [];
         $policies = [];
         foreach ($schemas as $schemaName => $schemaConfig) {

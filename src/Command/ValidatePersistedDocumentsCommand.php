@@ -21,8 +21,6 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 use function count;
-use function is_string;
-use function iterator_to_array;
 use function sprintf;
 
 final class ValidatePersistedDocumentsCommand extends Command
@@ -53,20 +51,20 @@ final class ValidatePersistedDocumentsCommand extends Command
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $loaders = iterator_to_array($this->loaders);
         $schemaName = $input->getOption('schema');
-        if (is_string($schemaName)) {
-            if (!isset($loaders[$schemaName])) {
-                $output->writeln(sprintf('<error>The schema "%s" has no persisted documents.</error>', OutputFormatter::escape($schemaName)));
-
-                return 1;
+        $found = false;
+        $valid = true;
+        foreach ($this->loaders as $name => $loader) {
+            if (null === $schemaName || (string) $name === $schemaName) {
+                $found = true;
+                $valid = $this->validate((string) $name, $loader, $output) && $valid;
             }
-            $loaders = [$schemaName => $loaders[$schemaName]];
         }
 
-        $valid = true;
-        foreach ($loaders as $name => $loader) {
-            $valid = $this->validate((string) $name, $loader, $output) && $valid;
+        if (!$found) {
+            $output->writeln(sprintf('<error>The schema "%s" has no persisted documents.</error>', OutputFormatter::escape((string) $schemaName)));
+
+            return 1;
         }
 
         return $valid ? 0 : 1;

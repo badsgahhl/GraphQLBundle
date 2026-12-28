@@ -18,6 +18,7 @@ use GraphQL\Validator\Rules\QuerySecurityRule;
 use GraphQL\Validator\Rules\ValidationRule;
 use Overblog\GraphQLBundle\Definition\Type\ExtensibleSchema;
 use Overblog\GraphQLBundle\Executor\Executor;
+use Overblog\GraphQLBundle\PersistedDocument\RegisteredDocuments;
 use PHPUnit\Framework\TestCase;
 use Psr\Cache\CacheItemInterface;
 use Psr\Log\AbstractLogger;
@@ -106,6 +107,42 @@ final class ExecutorDocumentCacheTest extends TestCase
             $result = $this->execute($executor, $otherSchema->setName('other'), $query);
             $this->assertSame('Cannot query field "hello" on type "Query".', $result->errors[0]->getMessage());
         }
+    }
+
+    public function testRegisteredDocumentsAreStoredTheFirstTime(): void
+    {
+        $schema = $this->createSchema();
+        $otherSchema = (new ExtensibleSchema(['query' => new ObjectType(['name' => 'Query', 'fields' => ['bye' => Type::string()]])]))->setName('other');
+        $query = '{ hello } # longer than what is stored';
+        $registeredDocuments = new RegisteredDocuments();
+        $registeredDocuments->add('default', $query);
+        $registeredDocuments->add('default', '{ unknown }');
+        $executor = new Executor($this->cache, 'ns', true, null, 10, null, $registeredDocuments);
+
+        $expected = ['data' => ['hello' => 'hello world']];
+        $this->assertSame($expected, $this->executeToArray($executor, $schema, $query));
+        $this->assertCount(1, $this->cachedDocuments());
+        $this->assertSame($expected, $this->executeToArray($executor, $schema, $query));
+
+        // another document, as well as the same one for another schema, is not
+        $this->executeToArray($executor, $schema, $query.' ');
+        $this->executeToArray($executor, $otherSchema, $query);
+        $this->assertCount(1, $this->entries());
+
+        // validated for its schema, in every version of the schemas
+        $registeredDocuments->add('other', $query);
+        $nextExecutor = new Executor($this->cache, 'next', true, null, 10, null, $registeredDocuments);
+        for ($i = 0; $i < 3; ++$i) {
+            $error = 'Cannot query field "hello" on type "Query".';
+            $this->assertSame($error, $this->execute($executor, $otherSchema->setName('other'), $query)->errors[0]->getMessage());
+            $this->assertSame($error, $this->execute($nextExecutor, $otherSchema->setName('default'), $query)->errors[0]->getMessage());
+            $this->assertCount(1, $this->execute($executor, $schema, '{ unknown }')->errors);
+        }
+        $this->assertCount(1, $this->cachedDocuments());
+
+        // nothing is kept from one request to the next one
+        $registeredDocuments->reset();
+        $this->assertFalse($registeredDocuments->has('default', $query));
     }
 
     public function testValidationIsNotCachedWhenDisabledOrNotApplicable(): void
