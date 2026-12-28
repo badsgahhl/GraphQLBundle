@@ -127,6 +127,24 @@ final class ModesTest extends PersistedDocumentTestCase
         return [['Enforce'], ['enforce '], ['1'], ['true'], ['']];
     }
 
+    /**
+     * The endpoint is not opened when the manifest cannot be read. This schema answers with the status 200.
+     */
+    public function testUnreadableManifest(): void
+    {
+        $client = self::client('enforce', 'persistedDocumentsInvalid');
+        $rejection = json_decode(self::REJECTION, true);
+        foreach ([['documentId' => self::hash('Hello')], ['query' => '{ hello }'], self::apollo(self::hash('Hello')) + ['query' => self::document('Hello')]] as $params) {
+            $this->assertBody($rejection, self::postJson($client, $params, '/graphql/missing'));
+        }
+        // the hash of a document is wrong
+        $this->assertRejected(self::postJson($client, ['documentId' => 'hello.v1'], '/graphql/internal'), 403, '{"errors":[{"message":"No.","extensions":{"code":"FORBIDDEN"}}]}');
+
+        $client = self::client('allow', 'persistedDocumentsInvalid');
+        $this->assertBody(self::NOT_FOUND, self::postJson($client, ['documentId' => self::hash('Hello')], '/graphql/missing'));
+        $this->assertBody(['data' => ['hello' => 'world']], self::postJson($client, ['query' => '{ hello }'], '/graphql/missing'));
+    }
+
     public function testRejectedQueriesOfABatchDoNotPreventTheOthers(): void
     {
         $rejection = json_decode(self::REJECTION, true);

@@ -38,12 +38,15 @@ final class PersistedDocumentPolicy
     /** @var (Closure(): object)|null */
     private ?Closure $bypass;
     private ?LoggerInterface $logger;
+    /** @var array{name: list<string>, version: list<string>} */
+    private array $clientHeaders;
 
     /**
-     * @param mixed                                       $mode    only checked here, it may come from an environment variable
-     * @param Closure(): PersistedDocumentLoaderInterface $loader
-     * @param iterable<DocumentReferenceReaderInterface>  $readers
-     * @param (Closure(): object)|null                    $bypass  gives a PersistedDocumentBypassInterface, or a callable with the same signature
+     * @param mixed                                            $mode          only checked here, it may come from an environment variable
+     * @param Closure(): PersistedDocumentLoaderInterface      $loader
+     * @param iterable<DocumentReferenceReaderInterface>       $readers
+     * @param (Closure(): object)|null                         $bypass        gives a PersistedDocumentBypassInterface, or a callable with the same signature
+     * @param array{name: list<string>, version: list<string>} $clientHeaders
      */
     public function __construct(
         string $schemaName,
@@ -56,7 +59,8 @@ final class PersistedDocumentPolicy
         string $rejectionCode,
         int $rejectionStatusCode,
         ?Closure $bypass = null,
-        ?LoggerInterface $logger = null
+        ?LoggerInterface $logger = null,
+        array $clientHeaders = ['name' => [], 'version' => []]
     ) {
         $this->schemaName = $schemaName;
         $this->mode = $mode;
@@ -69,6 +73,7 @@ final class PersistedDocumentPolicy
         $this->rejectionStatusCode = $rejectionStatusCode;
         $this->bypass = $bypass;
         $this->logger = $logger;
+        $this->clientHeaders = $clientHeaders;
     }
 
     /**
@@ -94,7 +99,8 @@ final class PersistedDocumentPolicy
             PersistedDocumentMode::Enforce === $mode && !$this->isTrusted($request)
                 ? new PersistedDocumentException($this->rejectionMessage, $this->rejectionCode, $this->rejectionStatusCode)
                 : null,
-            $this->logger
+            $this->logger,
+            $this->clientHeaders
         );
     }
 

@@ -21,11 +21,10 @@ final class RequestErrorsTest extends PersistedDocumentTestCase
 
         $client = self::client('enforce', 'persistedDocumentsBypass');
         $response = self::postJson($client, $params);
-        $this->assertStringContainsString($sent, self::decodeError($response));
-        if ('The variables are not valid.' === $sent) {
-            $this->assertStringNotContainsString('internal', strtolower((string) $response->getContent()));
-            $this->assertStringNotContainsString('GreetingInput', (string) $response->getContent());
-        }
+        // nothing around it: neither a type, nor a field, nor a path
+        $this->assertSame($sent, self::decodeError($response));
+        $this->assertStringNotContainsString('internal', strtolower((string) $response->getContent()));
+        $this->assertStringNotContainsString('GreetingInput', (string) $response->getContent());
 
         // the listeners, among them the one writing to the log, are given the original error
         /** @var ErrorListener $listener */

@@ -55,26 +55,26 @@ final class RequestErrorFilter
         // An error with a path comes from a field that was executed, one without nodes says nothing about
         // the schema (complexity, depth, name of the operation).
         $node = ($error->getNodes() ?? [])[0] ?? null;
-        if (null !== $error->getPath() || null === $node || self::isWrittenForClients($error)) {
+        if (null !== $error->getPath() || null === $node) {
             return $formattedError;
         }
 
-        $formattedError['message'] = $node instanceof VariableDefinitionNode ? self::INVALID_VARIABLES : self::INVALID_DOCUMENT;
+        $formattedError['message'] = $node instanceof VariableDefinitionNode
+            ? self::getScalarMessage($error) ?? self::INVALID_VARIABLES
+            : self::INVALID_DOCUMENT;
 
         return $formattedError;
     }
 
     /**
-     * Whether the value was refused by a scalar of the application, with a message for clients. Errors of
-     * graphql-php itself do not count: its enums suggest values.
+     * What a scalar of the application wrote for clients when it refused the value, without what graphql-php
+     * adds around (variable, path, value). Errors of graphql-php itself do not count: its enums suggest values.
      */
-    private static function isWrittenForClients(Error $error): bool
+    private static function getScalarMessage(Error $error): ?string
     {
-        $exception = $error->getPrevious();
-        if ($exception instanceof CoercionError) {
-            $exception = $exception->getPrevious();
-        }
+        $coercionError = $error->getPrevious();
+        $exception = $coercionError instanceof CoercionError ? $coercionError->getPrevious() : null;
 
-        return $exception instanceof ClientAware && $exception->isClientSafe() && !$exception instanceof Error;
+        return $exception instanceof ClientAware && $exception->isClientSafe() && !$exception instanceof Error ? $exception->getMessage() : null;
     }
 }

@@ -16,6 +16,7 @@ use Symfony\Component\HttpFoundation\Request;
 use function array_map;
 use function hash;
 use function json_encode;
+use function str_repeat;
 
 final class EventsTest extends PersistedDocumentTestCase
 {
@@ -84,6 +85,16 @@ final class EventsTest extends PersistedDocumentTestCase
         $this->assertSame([], $this->summary());
     }
 
+    public function testHeadersOfTheClientAreConfigurable(): void
+    {
+        $client = $this->listen('enforce', 'persistedDocumentsBypass');
+        $client->setServerParameters(['HTTP_X_APP' => str_repeat('a', 5000), 'HTTP_X_BUILD' => '42', 'HTTP_APOLLOGRAPHQL_CLIENT_NAME' => 'web']);
+        self::postJson($client, ['documentId' => 'schema'], '/graphql/custom');
+
+        $this->assertSame(str_repeat('a', 255), $this->events[0][1]->getClientName());
+        $this->assertSame('42', $this->events[0][1]->getClientVersion());
+    }
+
     public function testNothingTheClientChoseIsWrittenToTheLogUnchecked(): void
     {
         $records = [];
@@ -93,10 +104,8 @@ final class EventsTest extends PersistedDocumentTestCase
         });
         $listener = new AdHocDocumentLoggerListener($logger);
         $request = new Request([], ['query' => '{ user(email: "jane@example.com") }', 'variables' => ['a' => 'private']]);
-        $request->headers->set('apollographql-client-name', '@scope/web app');
-        $request->headers->set('apollographql-client-version', "1\n[error] forged");
 
-        $event = static fn (PersistedDocumentMode $mode, ?string $operationName): PersistedDocumentEvent => new PersistedDocumentEvent($request, 'default', $mode, 'sha256:abc', $operationName);
+        $event = static fn (PersistedDocumentMode $mode, ?string $operationName): PersistedDocumentEvent => new PersistedDocumentEvent($request, 'default', $mode, 'sha256:abc', $operationName, false, null, '@scope/web app', "1\n[error] forged");
         $listener->onAdHocDocument($event(PersistedDocumentMode::Log, 'Hello'));
         $listener->onAdHocDocument($event(PersistedDocumentMode::Log, 'jane@example.com'));
         $listener->onAdHocDocument($event(PersistedDocumentMode::Enforce, 'Hello'));
@@ -110,9 +119,9 @@ final class EventsTest extends PersistedDocumentTestCase
         $this->assertStringNotContainsString('private', (string) json_encode($records));
     }
 
-    private function listen(string $mode): KernelBrowser
+    private function listen(string $mode, string $testCase = self::TEST_CASE): KernelBrowser
     {
-        $client = self::client($mode);
+        $client = self::client($mode, $testCase);
         $this->events = [];
         /** @var EventDispatcherInterface $dispatcher */
         $dispatcher = static::getContainer()->get('event_dispatcher');

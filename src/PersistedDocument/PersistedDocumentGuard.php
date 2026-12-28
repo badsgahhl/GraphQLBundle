@@ -7,6 +7,7 @@ namespace Overblog\GraphQLBundle\PersistedDocument;
 use GraphQL\Executor\ExecutionResult;
 use Overblog\GraphQLBundle\Event\Events;
 use Overblog\GraphQLBundle\Event\PersistedDocumentEvent;
+use Overblog\GraphQLBundle\PersistedDocument\Exception\InvalidManifestException;
 use Overblog\GraphQLBundle\PersistedDocument\Exception\PersistedDocumentException;
 use Overblog\GraphQLBundle\PersistedDocument\Loader\PersistedDocumentLoaderInterface;
 use Overblog\GraphQLBundle\PersistedDocument\Reader\DocumentReferenceReaderInterface;
@@ -17,6 +18,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 use function is_string;
+use function substr;
 
 /**
  * Decides which document is executed for the operations of one HTTP request.
@@ -33,10 +35,13 @@ final class PersistedDocumentGuard
     private EventDispatcherInterface $dispatcher;
     private ?PersistedDocumentException $rejection;
     private ?LoggerInterface $logger;
+    /** @var array{name: list<string>, version: list<string>} */
+    private array $clientHeaders;
 
     /**
-     * @param iterable<DocumentReferenceReaderInterface> $readers
-     * @param PersistedDocumentException|null            $rejection when set, only registered documents are accepted and this is the only answer to anything else
+     * @param iterable<DocumentReferenceReaderInterface>       $readers
+     * @param PersistedDocumentException|null                  $rejection     when set, only registered documents are accepted and this is the only answer to anything else
+     * @param array{name: list<string>, version: list<string>} $clientHeaders headers with the name and the version of the client, the first one sent counts
      */
     public function __construct(
         Request $request,
@@ -47,7 +52,8 @@ final class PersistedDocumentGuard
         RegisteredDocuments $registeredDocuments,
         EventDispatcherInterface $dispatcher,
         ?PersistedDocumentException $rejection,
-        ?LoggerInterface $logger = null
+        ?LoggerInterface $logger = null,
+        array $clientHeaders = ['name' => [], 'version' => []]
     ) {
         $this->request = $request;
         $this->schemaName = $schemaName;
@@ -58,6 +64,7 @@ final class PersistedDocumentGuard
         $this->dispatcher = $dispatcher;
         $this->rejection = $rejection;
         $this->logger = $logger;
+        $this->clientHeaders = $clientHeaders;
     }
 
     /**
@@ -163,8 +170,22 @@ final class PersistedDocumentGuard
             null === $reference ? null : $reference->getId(),
             is_string($operationName) ? $operationName : null,
             $rejected,
-            $reason
+            $reason,
+            $this->getClientHeader('name'),
+            $this->getClientHeader('version')
         ), $eventName);
+    }
+
+    private function getClientHeader(string $field): ?string
+    {
+        foreach ($this->clientHeaders[$field] as $header) {
+            $value = $this->request->headers->get($header);
+            if (null !== $value && '' !== $value) {
+                return substr($value, 0, 255);
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -187,7 +208,19 @@ final class PersistedDocumentGuard
 
     private function load(DocumentReference $reference): ?string
     {
-        $document = $this->loader->load($this->schemaName, $reference->getId());
+        try {
+            $document = $this->loader->load($this->schemaName, $reference->getId());
+        } catch (InvalidManifestException $e) {
+            // nothing is registered: the endpoint is not opened, and the client is not told
+            if (null !== $this->logger) {
+                $this->logger->critical('The persisted GraphQL documents of the schema "{schema}" cannot be loaded, none is available.', [
+                    'schema' => $this->schemaName,
+                    'exception' => $e,
+                ]);
+            }
+
+            return null;
+        }
 
         // manifests are checked when they are read, not what other loaders return
         if (null !== $document && $reference->isHash() && !$reference->isHashOf($document)) {

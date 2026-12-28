@@ -32,3 +32,4 @@ overblog_graphql:
                     loader: app.persisted_document_loader
                     accept_apollo_format: false
                     accept_document_id: true
+                    client_headers: { name: X-App, version: [X-App-Version, X-Build] }

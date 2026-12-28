@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Overblog\GraphQLBundle\Tests\Functional\PersistedDocument;
 
 use GraphQL\Executor\ExecutionResult;
+use GraphQL\Validator\DocumentValidator;
+use GraphQL\Validator\Rules\CustomValidationRule;
 use Overblog\GraphQLBundle\Event\Events;
 use Overblog\GraphQLBundle\Event\ExecutorArgumentsEvent;
 use Overblog\GraphQLBundle\Executor\ExecutorInterface;
@@ -12,6 +14,7 @@ use Overblog\GraphQLBundle\Request\Executor;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
+use function array_fill;
 use function array_filter;
 use function count;
 use function is_array;
@@ -19,6 +22,8 @@ use function unserialize;
 
 final class DocumentCacheTest extends PersistedDocumentTestCase
 {
+    private int $ruleRuns = 0;
+
     public function testRegisteredDocumentsAreStoredByTheFirstRequestForEachSchema(): void
     {
         $client = self::client('enforce');
@@ -64,6 +69,37 @@ final class DocumentCacheTest extends PersistedDocumentTestCase
         $this->assertSame([self::document('Hello')], $documents);
         // not a registered document
         $this->assertSame(0, self::countCachedDocuments());
+    }
+
+    /**
+     * A rule added by a listener may depend on anything: it runs on every request, registered or not.
+     */
+    public function testRulesAddedByListenersRunOnEveryRequest(): void
+    {
+        $client = self::client('enforce');
+        $rule = new CustomValidationRule('listener', function (): array {
+            ++$this->ruleRuns;
+
+            return [];
+        });
+        $documents = [];
+        /** @var EventDispatcherInterface $dispatcher */
+        $dispatcher = static::getContainer()->get('event_dispatcher');
+        $dispatcher->addListener(Events::PRE_EXECUTOR, static function (ExecutorArgumentsEvent $event) use (&$documents, $rule): void {
+            $documents[] = $event->getRequestString();
+            DocumentValidator::addRule($rule);
+        });
+
+        try {
+            for ($i = 1; $i <= 4; ++$i) {
+                $this->assertBody(['data' => ['hello' => 'world']], self::postJson($client, self::apollo(self::hash('Hello'))));
+                $this->assertSame($i, $this->ruleRuns);
+                $this->assertSame(1, self::countCachedDocuments());
+            }
+        } finally {
+            DocumentValidator::removeRule($rule);
+        }
+        $this->assertSame(array_fill(0, 4, self::document('Hello')), $documents);
     }
 
     /**

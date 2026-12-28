@@ -131,10 +131,10 @@ abstract class PersistedDocumentTestCase extends TestCase
         static::assertSame($status, $response->getStatusCode());
     }
 
-    protected static function assertRejected(Response $response): void
+    protected static function assertRejected(Response $response, int $status = 400, string $content = self::REJECTION): void
     {
-        static::assertSame(self::REJECTION, $response->getContent());
-        static::assertSame(400, $response->getStatusCode());
+        static::assertSame($content, $response->getContent());
+        static::assertSame($status, $response->getStatusCode());
         static::assertSame('application/json', $response->headers->get('Content-Type'));
         static::assertSame(0, self::$increments);
     }

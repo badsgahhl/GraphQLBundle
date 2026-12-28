@@ -21,6 +21,8 @@ final class PersistedDocumentEvent extends Event
     private ?string $operationName;
     private bool $rejected;
     private ?string $reason;
+    private ?string $clientName;
+    private ?string $clientVersion;
 
     public function __construct(
         Request $request,
@@ -29,7 +31,9 @@ final class PersistedDocumentEvent extends Event
         ?string $id,
         ?string $operationName,
         bool $rejected = false,
-        ?string $reason = null
+        ?string $reason = null,
+        ?string $clientName = null,
+        ?string $clientVersion = null
     ) {
         $this->request = $request;
         $this->schemaName = $schemaName;
@@ -38,6 +42,8 @@ final class PersistedDocumentEvent extends Event
         $this->operationName = $operationName;
         $this->rejected = $rejected;
         $this->reason = $reason;
+        $this->clientName = $clientName;
+        $this->clientVersion = $clientVersion;
     }
 
     public function getRequest(): Request
@@ -88,19 +94,19 @@ final class PersistedDocumentEvent extends Event
         return $this->reason;
     }
 
+    /**
+     * As the client wrote it, cut to 255 bytes.
+     */
     public function getClientName(): ?string
     {
-        return $this->getClientHeader('name');
+        return $this->clientName;
     }
 
+    /**
+     * As the client wrote it, cut to 255 bytes.
+     */
     public function getClientVersion(): ?string
     {
-        return $this->getClientHeader('version');
-    }
-
-    private function getClientHeader(string $name): ?string
-    {
-        // the headers of the clients of Apollo, and the ones other clients settled on
-        return $this->request->headers->get('apollographql-client-'.$name) ?? $this->request->headers->get('graphql-client-'.$name);
+        return $this->clientVersion;
     }
 }

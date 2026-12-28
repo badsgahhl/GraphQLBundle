@@ -237,6 +237,7 @@ final class OverblogGraphQLExtension extends Extension
                 $schemaConfig['rejection']['status_code'],
                 $this->getPersistedDocumentBypass($schemaConfig['bypass'], $schemaName, $container),
                 new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                $schemaConfig['client_headers'],
             ]);
             $policies[$schemaName] = new Reference($policyId);
         }
