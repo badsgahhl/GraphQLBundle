@@ -15,7 +15,6 @@ use Overblog\GraphQLBundle\Command\ValidatePersistedDocumentsCommand;
 use Overblog\GraphQLBundle\Config\Processor\BuilderProcessor;
 use Overblog\GraphQLBundle\Controller\GraphController;
 use Overblog\GraphQLBundle\Definition\Builder\SchemaBuilder;
-use Overblog\GraphQLBundle\Definition\GraphQLServices;
 use Overblog\GraphQLBundle\Definition\Resolver\MutationInterface;
 use Overblog\GraphQLBundle\Definition\Resolver\QueryInterface;
 use Overblog\GraphQLBundle\Error\ErrorHandler;
@@ -29,8 +28,6 @@ use Overblog\GraphQLBundle\EventListener\DebugListener;
 use Overblog\GraphQLBundle\EventListener\ErrorHandlerListener;
 use Overblog\GraphQLBundle\EventListener\ErrorLoggerListener;
 use Overblog\GraphQLBundle\Executor\Executor as DefaultExecutor;
-use Overblog\GraphQLBundle\ExpressionLanguage\ExpressionLanguage;
-use Overblog\GraphQLBundle\PersistedDocument\Bypass\ExpressionBypass;
 use Overblog\GraphQLBundle\PersistedDocument\Loader\ChainLoader;
 use Overblog\GraphQLBundle\PersistedDocument\Loader\DumpedManifestLoader;
 use Overblog\GraphQLBundle\PersistedDocument\Loader\JsonManifestLoader;
@@ -55,6 +52,7 @@ use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 use function array_filter;
+use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_values;
@@ -187,7 +185,8 @@ final class OverblogGraphQLExtension extends Extension
 
         $container->register(AdHocDocumentLoggerListener::class)
             ->setArguments([new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE)])
-            ->addTag('kernel.event_listener', ['event' => Events::PERSISTED_DOCUMENT_AD_HOC, 'method' => 'onAdHocDocument']);
+            ->addTag('kernel.event_listener', ['event' => Events::PERSISTED_DOCUMENT_AD_HOC, 'method' => 'onAdHocDocument'])
+            ->addTag('kernel.event_listener', ['event' => Events::PERSISTED_DOCUMENT_NOT_FOUND, 'method' => 'onDocumentNotFound']);
 
         if (null !== $config['document_cache']['pool']) {
             $container->getDefinition(DefaultExecutor::class)->setArgument('$registeredDocuments', new Reference(RegisteredDocuments::class));
@@ -197,7 +196,8 @@ final class OverblogGraphQLExtension extends Extension
         $policies = [];
         foreach ($schemas as $schemaName => $schemaConfig) {
             $schemaName = (string) $schemaName;
-            $this->checkPersistedDocumentMode($schemaConfig['mode'], $schemaName, $container);
+            $mode = array_key_exists('mode', $schemaConfig) ? $schemaConfig['mode'] : PersistedDocumentMode::Disabled->value;
+            $this->checkPersistedDocumentMode($mode, $schemaName, $container);
 
             $sourceId = $schemaConfig['loader'];
             if (null === $sourceId) {
@@ -226,7 +226,7 @@ final class OverblogGraphQLExtension extends Extension
             $policyId = sprintf('%s.policy.%s', $prefix, $schemaName);
             $container->register($policyId, PersistedDocumentPolicy::class)->setArguments([
                 $schemaName,
-                $schemaConfig['mode'],
+                $mode,
                 // services are only created for requests that need them
                 new ServiceClosureArgument(new Reference($loaderId)),
                 $readers,
@@ -235,7 +235,9 @@ final class OverblogGraphQLExtension extends Extension
                 $schemaConfig['rejection']['message'],
                 $schemaConfig['rejection']['code'],
                 $schemaConfig['rejection']['status_code'],
-                $this->getPersistedDocumentBypass($schemaConfig['bypass'], $schemaName, $container),
+                null === $schemaConfig['mode_resolver'] ? null : new ServiceClosureArgument(new Reference($schemaConfig['mode_resolver'])),
+                $schemaConfig['neutral_errors'],
+                $schemaConfig['max_ad_hoc_tokens'],
                 new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
                 $schemaConfig['client_headers'],
             ]);
@@ -253,25 +255,6 @@ final class OverblogGraphQLExtension extends Extension
 
         $container->getDefinition(GraphController::class)
             ->setArgument('$persistedDocumentPolicies', ServiceLocatorTagPass::register($container, $policies));
-    }
-
-    private function getPersistedDocumentBypass(?string $bypass, string $schemaName, ContainerBuilder $container): ?ServiceClosureArgument
-    {
-        if (null === $bypass) {
-            return null;
-        }
-
-        $id = $bypass;
-        if (ExpressionLanguage::isStringWithTrigger($bypass)) {
-            $id = sprintf('%s.persisted_documents.bypass.%s', $this->getAlias(), $schemaName);
-            $container->register($id, ExpressionBypass::class)->setArguments([
-                new Reference($this->getAlias().'.expression_language'),
-                new Reference(GraphQLServices::class),
-                ExpressionLanguage::unprefixExpression($bypass),
-            ]);
-        }
-
-        return new ServiceClosureArgument(new Reference($id));
     }
 
     /**

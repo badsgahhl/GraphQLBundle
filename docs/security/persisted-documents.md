@@ -33,7 +33,9 @@ overblog_graphql:
                     # loader: app.persisted_document_loader  # a service instead of manifests
                     # accept_apollo_format: true
                     # accept_document_id: true
-                    # bypass: ~
+                    # mode_resolver: ~        # a service instead of a mode
+                    # neutral_errors: ~       # by default only when the mode is "enforce"
+                    # max_ad_hoc_tokens: ~    # no limit
                     # rejection:
                     #     message: 'The request is not valid.'
                     #     code: BAD_REQUEST
@@ -56,8 +58,15 @@ also when the other ones do not.
 The mode can be an environment variable. An unknown value is an error, when the container is built or
 for each request if it comes from the environment. It never falls back to another mode.
 
-To introduce it: register the documents, use `allow` while clients change, then `log` until only the
-documents you know about are reported, then `enforce`.
+To introduce it:
+
+1. Deploy the manifest with the mode `log`. **A manifest always has to be deployed before the version of the
+   client that uses it.**
+2. Release the client that sends IDs.
+3. Look at the [events](#events) or the log. A host or a schema is ready when there are only documents found
+   by their ID (`resolved`): an unknown ID (`not_found`) means that a manifest is missing, a document without
+   registered ID (`ad_hoc`) that an old client, or one you do not know, is still in use.
+4. Use the mode `enforce`.
 
 Requests
 --------
@@ -99,22 +108,23 @@ The status is 400 by default: the request is wrong, and proxies and monitoring s
 clients expect it for every GraphQL error. **Do not use 401 or 403**: many clients take them as a problem
 of authentication and log the user out or ask for a new token.
 
-What graphql-php says about invalid variables describes the input types (`Field "internalNot" is not
-defined by type "OrderInput". Did you mean "internalNote"?`). Those messages, and the ones about a
-registered document the schema does not accept anymore, become "The variables are not valid." and
-"The document is not valid.". The `graphql.error_formatting` listeners and the logger are still given
-the original error. These messages do not change:
+### Neutral errors
+
+graphql-php describes the schema when a document or its variables are not valid (`Field "internalNot" is not
+defined by type "OrderInput". Did you mean "internalNote"?`). When the mode is `enforce`, or with
+`neutral_errors: true`, these messages become "The document is not valid." and "The variables are not
+valid.". The `graphql.error_formatting` listeners and the logger are still given the original error. These
+messages do not change:
 
 - errors of your resolvers;
 - the maximum depth and complexity, the name of the operation;
-- the message of a custom scalar that refuses a value with a `GraphQL\Error\UserError` (or another
-  exception for clients). Only this message is sent, without the variable and the path around it. With a `GraphQL\Error\Error` it is replaced, graphql-php uses this class too.
+- the message of a scalar or an input type that refuses a value with a `GraphQL\Error\UserError` (or another
+  exception for clients). Only this message is sent, without the variable and the path around it. With a
+  `GraphQL\Error\Error` it is replaced, graphql-php uses this class too.
 
 This makes the schema harder to discover, it does not make it secret:
 
 - whether variables are accepted still tells if a name was guessed;
-- an argument that gets `null` from a variable with a default value is reported by the field, with
-  the name of its type;
 - the documents of a web application are public.
 
 Manifests
@@ -180,25 +190,65 @@ Registered documents are parsed and validated for each request, unless there is 
 [document cache](../performance/index.md): they are then stored the first time they are used, whatever
 their length. When the mode is `enforce`, clients cannot fill the pool.
 
-Trusted callers
----------------
+A mode for each request
+-----------------------
 
-Tests and tools whose documents do not change do not need this: give them a manifest of their own, next to
-the ones of the other clients (only in the environments where they run).
+If one endpoint serves clients that are not all ready, `mode_resolver` gives the mode of each request. It is
+the ID of a service, used instead of `mode`:
 
-For the other ones, `bypass` tells who may send any document although the mode is `enforce`, for instance GraphiQL or
-tests. It is an [expression](../definitions/expression-language.md) with `request` and `schemaName`:
+```php
+use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentMode;
+use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentModeResolverInterface;
+use Symfony\Component\HttpFoundation\Request;
 
-```yaml
-bypass: "@=hasRole('ROLE_API_TOOLS')"
+final class HostModeResolver implements PersistedDocumentModeResolverInterface
+{
+    private const OPEN_HOSTS = ['apps.example.com'];
+
+    public function resolveMode(Request $request, string $schemaName): PersistedDocumentMode
+    {
+        return in_array($request->getHost(), self::OPEN_HOSTS, true) ? PersistedDocumentMode::Log : PersistedDocumentMode::Enforce;
+    }
+}
 ```
 
-or the ID of a service: an implementation of
-`Overblog\GraphQLBundle\PersistedDocument\Bypass\PersistedDocumentBypassInterface`, or a callable with
-the same arguments. Only `true` is a yes. Such a caller gets the behaviour of `allow`, with the
-original messages of errors. Do not decide from something anybody can
-send, like the name of the client, nor from a role that normal users have: the endpoint would be open to
-each of them.
+It is called once for each HTTP request, also for a batch, after the user is authenticated: it can use the
+security token, for instance to return `allow` for tools. Do not decide from something anybody can send,
+like the name of the client, nor from a role that normal users have. Tests and tools whose documents do
+not change do not need this: give them a manifest of their own, next to the ones of the other clients
+(only in the environments where they run).
+
+If the resolver throws an exception or returns anything but a mode, the mode is `enforce`: registered
+documents are still executed, and an error of the level "critical" is logged.
+
+### Rollout by host
+
+**Prefer the environment variable** (`mode: '%env(GRAPHQL_PERSISTED_MODE)%'`) if each host has a
+deployment of its own, or if the web server can set the variable for each host (`fastcgi_param`): it does
+not depend on what the client sends. With a resolver:
+
+- List the hosts that are open, exactly, and use `enforce` for every other one. Never the other way
+  round, and no comparison of suffixes nor regular expression.
+- `Request::getHost()` is the `Host` header, which the client chooses, or `X-Forwarded-Host` if it comes
+  from a trusted proxy. Configure `framework.trusted_hosts` and `framework.trusted_proxies`, and have the
+  proxy **overwrite** `X-Forwarded-Host`: if it appends to it or passes it on, the client chooses the mode.
+- Someone who can reach the server with the name of an open host gets its mode. As long as there is an
+  open host, the API can be attacked through it. This helps to migrate, it does not protect.
+
+Documents of clients
+--------------------
+
+Two options protect a schema that still accepts any document. They work in every mode:
+
+- `neutral_errors: true` replaces the messages of graphql-php that describe the schema (see
+  [neutral errors](#neutral-errors)). It is on by default only in the mode `enforce`.
+  `PersistedQueryNotFound` does not change, clients need it.
+- `max_ad_hoc_tokens: 2000` refuses documents with more tokens before anything parses them, with the
+  answer configured as `rejection`. Registered documents are not limited. A document with more `#` than
+  this is refused too, also if they are in strings.
+
+The size of the body and the number of requests are to be limited by the web server. Uploads need a larger
+body than the other requests.
 
 Events
 ------
@@ -207,14 +257,14 @@ Events
 |---------------------------------------|---------------------------------------------------------------------------------|
 | `graphql.persisted_document.resolved`  | the ID leads to a document                                                      |
 | `graphql.persisted_document.not_found` | it does not: unknown, not valid, not the one of the document                    |
-| `graphql.persisted_document.ad_hoc`    | a document that is not registered is executed (`log`, trusted callers) or refused (`enforce`) |
+| `graphql.persisted_document.ad_hoc`    | a document that is not registered is executed (`log`) or refused (`enforce`, too many tokens) |
 
 Listeners are given a `Overblog\GraphQLBundle\Event\PersistedDocumentEvent`: the request, the schema, the
 mode, the ID (the hash of a document sent without ID), the operation name, the name and version of
 the client (from the `client_headers`, cut to 255 bytes), whether the operation is refused and why.
 
-When the mode is `log`, the bundle writes documents that are not registered to the log with the level
-"notice": hash, operation name and client, but neither the document nor the variables, which may
+When the mode is `log`, the bundle writes unknown IDs and documents that are not registered to the log with
+the level "notice": ID or hash, operation name and client, but neither the document nor the variables, which may
 contain personal data. This tells which client, in which version, still sends documents: make sure
 that all of them send these headers before you rely on it. Everything but the schema and the hash is chosen by the client: check it before
 you write it somewhere.

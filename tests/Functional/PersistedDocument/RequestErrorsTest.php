@@ -16,10 +16,10 @@ final class RequestErrorsTest extends PersistedDocumentTestCase
     {
         $params = ['documentId' => self::hash('Greeting'), 'variables' => $variables];
 
-        $client = self::client('allow', 'persistedDocumentsBypass');
+        $client = self::client('allow', 'persistedDocumentsCustom');
         $this->assertStringContainsString($original, self::decodeError(self::postJson($client, $params)));
 
-        $client = self::client('enforce', 'persistedDocumentsBypass');
+        $client = self::client('enforce', 'persistedDocumentsCustom');
         $response = self::postJson($client, $params);
         // nothing around it: neither a type, nor a field, nor a path
         $this->assertSame($sent, self::decodeError($response));

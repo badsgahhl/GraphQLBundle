@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 use function hash;
+use function str_repeat;
 use function strtoupper;
 
 final class ModesTest extends PersistedDocumentTestCase
@@ -143,6 +144,27 @@ final class ModesTest extends PersistedDocumentTestCase
         $client = self::client('allow', 'persistedDocumentsInvalid');
         $this->assertBody(self::NOT_FOUND, self::postJson($client, ['documentId' => self::hash('Hello')], '/graphql/missing'));
         $this->assertBody(['data' => ['hello' => 'world']], self::postJson($client, ['query' => '{ hello }'], '/graphql/missing'));
+    }
+
+    public function testCustomRejectionAndFormatThatIsNotAccepted(): void
+    {
+        $client = self::client('enforce', 'persistedDocumentsCustom');
+        $rejection = '{"errors":[{"message":"No.","extensions":{"code":"FORBIDDEN"}}]}';
+
+        $this->assertRejected(self::postJson($client, ['query' => '{ internalOnly }'], '/graphql/internal'), 403, $rejection);
+        $this->assertRejected(self::postJson($client, self::apollo(self::hash('Hello', 'internal')), '/graphql/internal'), 403, $rejection);
+    }
+
+    public function testCustomLoader(): void
+    {
+        $client = self::client('enforce', 'persistedDocumentsCustom');
+
+        $this->assertBody(['data' => ['custom' => 'world']], self::postJson($client, ['documentId' => 'schema'], '/graphql/custom'));
+        // the document is not the one that was hashed
+        $this->assertBody(self::NOT_FOUND, self::postJson($client, ['documentId' => str_repeat('a', 64)], '/graphql/custom'));
+        // clients of Apollo stop sending hashes
+        $this->assertBody(self::NOT_SUPPORTED, self::postJson($client, self::apollo(self::hash('Hello')), '/graphql/custom'));
+        $this->assertBody(['data' => ['adHoc' => 'world']], self::postJson($client, ['query' => '{ adHoc: hello }'] + self::apollo(self::hash('Hello')), '/graphql/custom'));
     }
 
     public function testRejectedQueriesOfABatchDoNotPreventTheOthers(): void

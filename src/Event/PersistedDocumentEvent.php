@@ -87,7 +87,7 @@ final class PersistedDocumentEvent extends Event
     }
 
     /**
-     * Why a reference did not lead to a document, null for the other events.
+     * Why a reference did not lead to a document, or why a document was refused although others are accepted.
      */
     public function getReason(): ?string
     {

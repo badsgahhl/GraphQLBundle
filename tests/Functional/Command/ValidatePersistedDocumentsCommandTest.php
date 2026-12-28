@@ -19,7 +19,7 @@ final class ValidatePersistedDocumentsCommandTest extends TestCase
 {
     public function testDocumentsAreValidatedAgainstTheirSchema(): void
     {
-        $tester = $this->tester('persistedDocumentsBypass');
+        $tester = $this->tester('persistedDocumentsCustom');
 
         $this->assertSame(0, $tester->execute(['--schema' => 'internal']));
         $this->assertStringContainsString('internal: 3 documents, no error', $tester->getDisplay());

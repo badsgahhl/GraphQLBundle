@@ -47,6 +47,7 @@ final class PersistedDocumentsTest extends TestCase
     {
         yield 'loader' => [['loader' => 'app.loader', 'mode' => 'enforce']];
         yield 'disabled by default' => [['loader' => 'app.loader']];
+        yield 'resolver' => [['loader' => 'app.loader', 'mode_resolver' => 'app.resolver']];
         yield 'one manifest' => [['manifests' => 'a.json', 'mode' => 'log']];
         yield 'manifests' => [['manifests' => ['a.json', 'b.json'], 'mode' => 'allow']];
     }
@@ -70,6 +71,9 @@ final class PersistedDocumentsTest extends TestCase
         yield 'boolean mode' => [['loader' => 'app.loader', 'mode' => true], $unknownMode('true')];
         yield 'no loader' => [['mode' => 'enforce'], 'Persisted documents need either a "loader" or "manifests"'];
         yield 'loader and manifests' => [['loader' => 'app.loader', 'manifests' => ['a.json']], 'Persisted documents need either a "loader" or "manifests"'];
+        yield 'mode and resolver' => [['loader' => 'app.loader', 'mode' => 'enforce', 'mode_resolver' => 'app.resolver'], 'either a "mode" or given by a "mode_resolver"'];
+        yield 'neutral errors' => [['loader' => 'app.loader', 'neutral_errors' => 'yes'], 'must be true, false or null'];
+        yield 'tokens' => [['loader' => 'app.loader', 'max_ad_hoc_tokens' => 0], 'must be greater than 0 or null'];
         yield 'status code' => [['loader' => 'app.loader', 'rejection' => ['status_code' => 42]], 'status_code'];
     }
 

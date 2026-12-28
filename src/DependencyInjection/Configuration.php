@@ -13,7 +13,6 @@ use Overblog\GraphQLBundle\Error\ErrorHandler;
 use Overblog\GraphQLBundle\EventListener\ErrorLoggerListener;
 use Overblog\GraphQLBundle\Executor\Executor;
 use Overblog\GraphQLBundle\ExpressionLanguage\ExpressionLanguage;
-use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentMode;
 use Overblog\GraphQLBundle\Resolver\FieldResolver;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\EnumNodeDefinition;
@@ -21,6 +20,7 @@ use Symfony\Component\Config\Definition\Builder\ScalarNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
 
+use function array_key_exists;
 use function array_keys;
 use function is_array;
 use function is_bool;
@@ -248,8 +248,11 @@ final class Configuration implements ConfigurationInterface
             ->children()
                 // not an enum node: it rejects environment variables
                 ->scalarNode('mode')
-                    ->info('disabled, allow (documents of clients are accepted too), log (same as allow, they are reported) or enforce (they are rejected). It can be an environment variable.')
-                    ->defaultValue(PersistedDocumentMode::Disabled->value)
+                    ->info('disabled, allow (documents of clients are accepted too), log (same as allow, they are reported) or enforce (they are rejected). It can be an environment variable. "disabled" when there is neither a mode nor a resolver.')
+                ->end()
+                ->scalarNode('mode_resolver')
+                    ->info('Instead of a mode: id of a service implementing PersistedDocumentModeResolverInterface, which gives the mode of each request.')
+                    ->defaultNull()
                 ->end()
                 ->scalarNode('loader')
                     ->info('Id of a service implementing PersistedDocumentLoaderInterface.')
@@ -268,9 +271,22 @@ final class Configuration implements ConfigurationInterface
                     ->info('Read the ID from the documentId parameter. This format is not settled, it may change.')
                     ->defaultTrue()
                 ->end()
-                ->scalarNode('bypass')
-                    ->info('Who may send any document when the mode is "enforce": id of a service implementing PersistedDocumentBypassInterface or callable with a request and the name of the schema, or an expression ("@=hasRole(\'ROLE_API_TOOLS\')"). Nobody by default.')
+                // not a boolean node: it does not accept null
+                ->scalarNode('neutral_errors')
+                    ->info('Replace the messages of graphql-php that describe the schema. By default (null), only when the mode is "enforce".')
                     ->defaultNull()
+                    ->validate()
+                        ->ifTrue(static fn ($v) => null !== $v && !is_bool($v))
+                        ->thenInvalid('The neutral errors must be true, false or null, got %s.')
+                    ->end()
+                ->end()
+                ->scalarNode('max_ad_hoc_tokens')
+                    ->info('Documents that are not registered and have more tokens than this are refused before they are parsed, null for no limit.')
+                    ->defaultNull()
+                    ->validate()
+                        ->ifTrue(static fn ($v) => null !== $v && (!is_int($v) || $v < 1))
+                        ->thenInvalid('The number of tokens must be greater than 0 or null, got %s.')
+                    ->end()
                 ->end()
                 ->arrayNode('client_headers')
                     ->info('Headers with the name and the version of the client, for the events and the log. The first one that is sent counts.')
@@ -301,6 +317,10 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $v): bool => (null === $v['loader']) === ([] === $v['manifests']))
                 ->thenInvalid('Persisted documents need either a "loader" or "manifests", got %s.')
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $v): bool => null !== $v['mode_resolver'] && array_key_exists('mode', $v))
+                ->thenInvalid('The mode of persisted documents is either a "mode" or given by a "mode_resolver", got %s.')
             ->end()
         ;
 

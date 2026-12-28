@@ -8,14 +8,16 @@ use Closure;
 use GraphQL\Error\ClientAware;
 use GraphQL\Error\CoercionError;
 use GraphQL\Error\Error;
+use GraphQL\Error\SyntaxError;
 use GraphQL\Executor\ExecutionResult;
 use GraphQL\Language\AST\VariableDefinitionNode;
 
 use function array_map;
+use function preg_match;
 
 /**
- * What graphql-php says about invalid variables describes the schema ("Field "x" is not defined by type
- * "OrderInput". Did you mean "internalNote"?"), and variables are not part of the registered document.
+ * What graphql-php says about documents and variables describes the schema ("Field "x" is not defined by type
+ * "OrderInput". Did you mean "internalNote"?"): replaces it by neutral messages.
  *
  * Only what is sent changes: the errors of the result, given to the listeners, are left as they are.
  */
@@ -52,29 +54,50 @@ final class RequestErrorFilter
      */
     private static function filter(Error $error, array $formattedError): array
     {
-        // An error with a path comes from a field that was executed, one without nodes says nothing about
-        // the schema (complexity, depth, name of the operation).
-        $node = ($error->getNodes() ?? [])[0] ?? null;
-        if (null !== $error->getPath() || null === $node) {
-            return $formattedError;
+        $message = self::getNeutralMessage($error);
+        if (null !== $message) {
+            $formattedError['message'] = $message;
         }
-
-        $formattedError['message'] = $node instanceof VariableDefinitionNode
-            ? self::getScalarMessage($error) ?? self::INVALID_VARIABLES
-            : self::INVALID_DOCUMENT;
 
         return $formattedError;
     }
 
-    /**
-     * What a scalar of the application wrote for clients when it refused the value, without what graphql-php
-     * adds around (variable, path, value). Errors of graphql-php itself do not count: its enums suggest values.
-     */
-    private static function getScalarMessage(Error $error): ?string
+    private static function getNeutralMessage(Error $error): ?string
     {
-        $coercionError = $error->getPrevious();
-        $exception = $coercionError instanceof CoercionError ? $coercionError->getPrevious() : null;
+        // An error with a path comes from a field that was executed: from the application, except for these ones.
+        if (null !== $error->getPath()) {
+            return 1 === preg_match('/^Argument "\w+" (?:of (?:non-null|required) type|has invalid value) /', $error->getMessage())
+                ? self::INVALID_VARIABLES
+                : null;
+        }
 
-        return $exception instanceof ClientAware && $exception->isClientSafe() && !$exception instanceof Error ? $exception->getMessage() : null;
+        if ($error instanceof SyntaxError) {
+            return self::INVALID_DOCUMENT;
+        }
+
+        // without nodes, it says nothing about the schema (complexity, depth, name of the operation)
+        $node = ($error->getNodes() ?? [])[0] ?? null;
+        if (null === $node) {
+            return null;
+        }
+
+        return self::getApplicationMessage($error) ?? ($node instanceof VariableDefinitionNode ? self::INVALID_VARIABLES : self::INVALID_DOCUMENT);
+    }
+
+    /**
+     * What an input type of the application wrote for clients when it refused the value, without what
+     * graphql-php adds around (variable, path, value). Errors of graphql-php do not count, even when the
+     * application maps them to a user error: its enums suggest values.
+     */
+    private static function getApplicationMessage(Error $error): ?string
+    {
+        $exception = $error->getPrevious();
+        if ($exception instanceof CoercionError) {
+            $exception = $exception->getPrevious();
+        }
+
+        return $exception instanceof ClientAware && $exception->isClientSafe() && !$exception instanceof Error && !$exception->getPrevious() instanceof Error
+            ? $exception->getMessage()
+            : null;
     }
 }

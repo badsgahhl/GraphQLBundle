@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Overblog\GraphQLBundle\PersistedDocument;
 
+use Closure;
 use GraphQL\Executor\ExecutionResult;
 use Overblog\GraphQLBundle\Event\Events;
 use Overblog\GraphQLBundle\Event\PersistedDocumentEvent;
@@ -28,30 +29,37 @@ final class PersistedDocumentGuard
     private Request $request;
     private string $schemaName;
     private PersistedDocumentMode $mode;
-    private PersistedDocumentLoaderInterface $loader;
+    /** @var Closure(): PersistedDocumentLoaderInterface */
+    private Closure $loader;
     /** @var iterable<DocumentReferenceReaderInterface> */
     private iterable $readers;
     private RegisteredDocuments $registeredDocuments;
     private EventDispatcherInterface $dispatcher;
-    private ?PersistedDocumentException $rejection;
+    private PersistedDocumentException $rejection;
+    private bool $neutralErrors;
+    private ?int $maxAdHocTokens;
     private ?LoggerInterface $logger;
     /** @var array{name: list<string>, version: list<string>} */
     private array $clientHeaders;
 
     /**
      * @param iterable<DocumentReferenceReaderInterface>       $readers
-     * @param PersistedDocumentException|null                  $rejection     when set, only registered documents are accepted and this is the only answer to anything else
-     * @param array{name: list<string>, version: list<string>} $clientHeaders headers with the name and the version of the client, the first one sent counts
+     * @param Closure(): PersistedDocumentLoaderInterface      $loader
+     * @param PersistedDocumentException                       $rejection      the only answer when the mode is "enforce", whatever is wrong
+     * @param int|null                                         $maxAdHocTokens for documents that are not registered
+     * @param array{name: list<string>, version: list<string>} $clientHeaders  headers with the name and the version of the client, the first one sent counts
      */
     public function __construct(
         Request $request,
         string $schemaName,
         PersistedDocumentMode $mode,
-        PersistedDocumentLoaderInterface $loader,
+        Closure $loader,
         iterable $readers,
         RegisteredDocuments $registeredDocuments,
         EventDispatcherInterface $dispatcher,
-        ?PersistedDocumentException $rejection,
+        PersistedDocumentException $rejection,
+        bool $neutralErrors = false,
+        ?int $maxAdHocTokens = null,
         ?LoggerInterface $logger = null,
         array $clientHeaders = ['name' => [], 'version' => []]
     ) {
@@ -63,8 +71,18 @@ final class PersistedDocumentGuard
         $this->registeredDocuments = $registeredDocuments;
         $this->dispatcher = $dispatcher;
         $this->rejection = $rejection;
+        $this->neutralErrors = $neutralErrors;
+        $this->maxAdHocTokens = $maxAdHocTokens;
         $this->logger = $logger;
         $this->clientHeaders = $clientHeaders;
+    }
+
+    /**
+     * Whether operations may refer to a document instead of sending it.
+     */
+    public function acceptsReferences(): bool
+    {
+        return PersistedDocumentMode::Disabled !== $this->mode;
     }
 
     /**
@@ -79,6 +97,12 @@ final class PersistedDocumentGuard
      */
     public function resolve(array $params): array
     {
+        if (!$this->acceptsReferences()) {
+            $this->checkTokens($params, $params[ParserInterface::PARAM_QUERY] ?? null);
+
+            return $params;
+        }
+
         // some clients send an empty document with the ID
         if ('' === ($params[ParserInterface::PARAM_QUERY] ?? null)) {
             $params[ParserInterface::PARAM_QUERY] = null;
@@ -92,11 +116,15 @@ final class PersistedDocumentGuard
             $reference = $this->readReference($params);
 
             if (null !== $reference) {
-                if (null !== $query && !(is_string($query) && $reference->isHashOf($query))) {
+                $document = $this->load($reference);
+                $matches = null === $query || (is_string($query) && $reference->isHashOf($query));
+
+                // Whether the ID is registered makes no difference. To accept a document with a wrong ID as if
+                // it had none, limit this condition to registered IDs: "null !== $document && !$matches".
+                if (!$matches) {
                     throw PersistedDocumentException::invalid('The ID is not the hash of the document.');
                 }
 
-                $document = $this->load($reference);
                 if (null === $document && null === $query) {
                     throw PersistedDocumentException::notFound();
                 }
@@ -104,7 +132,7 @@ final class PersistedDocumentGuard
         } catch (PersistedDocumentException $e) {
             $this->dispatch(Events::PERSISTED_DOCUMENT_NOT_FOUND, $params, $reference, true, $e->getMessage());
 
-            throw $this->rejection ?? $e;
+            throw $this->isEnforced() ? $this->rejection : $e;
         }
 
         if (null === $document) {
@@ -124,7 +152,7 @@ final class PersistedDocumentGuard
      */
     public function filterErrors(ExecutionResult $result): void
     {
-        if (null !== $this->rejection) {
+        if ($this->neutralErrors) {
             RequestErrorFilter::apply($result);
         }
     }
@@ -138,7 +166,7 @@ final class PersistedDocumentGuard
     {
         $reference = is_string($query) ? DocumentReference::fromDocument($query) : null;
 
-        if (null !== $this->rejection) {
+        if ($this->isEnforced()) {
             $this->dispatch(Events::PERSISTED_DOCUMENT_AD_HOC, $params, $reference, true);
 
             throw $this->rejection;
@@ -148,12 +176,32 @@ final class PersistedDocumentGuard
             throw new BadRequestHttpException(null === $query ? 'Must provide query parameter' : 'The query parameter must be a string');
         }
 
-        // in "enforce" mode, this is a trusted caller
-        if (PersistedDocumentMode::Allow !== $this->mode) {
+        $this->checkTokens($params, $query);
+
+        if (PersistedDocumentMode::Log === $this->mode) {
             $this->dispatch(Events::PERSISTED_DOCUMENT_AD_HOC, $params, $reference);
         }
 
         return $params;
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     */
+    private function checkTokens(array $params, mixed $query): void
+    {
+        if (null === $this->maxAdHocTokens || !is_string($query) || !TokenLimit::isExceeded($query, $this->maxAdHocTokens)) {
+            return;
+        }
+
+        $this->dispatch(Events::PERSISTED_DOCUMENT_AD_HOC, $params, DocumentReference::fromDocument($query), true, 'The document has too many tokens.');
+
+        throw $this->rejection;
+    }
+
+    private function isEnforced(): bool
+    {
+        return PersistedDocumentMode::Enforce === $this->mode;
     }
 
     /**
@@ -209,7 +257,7 @@ final class PersistedDocumentGuard
     private function load(DocumentReference $reference): ?string
     {
         try {
-            $document = $this->loader->load($this->schemaName, $reference->getId());
+            $document = ($this->loader)()->load($this->schemaName, $reference->getId());
         } catch (InvalidManifestException $e) {
             // nothing is registered: the endpoint is not opened, and the client is not told
             if (null !== $this->logger) {

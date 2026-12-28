@@ -1,5 +1,5 @@
 imports:
-    - { resource: ../persistedDocumentsBypass/config.yml }
+    - { resource: ../persistedDocumentsCustom/config.yml }
 
 overblog_graphql:
     definitions:

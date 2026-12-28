@@ -120,7 +120,7 @@ final class GraphController
     private function processBatchQuery(Request $request, ?string $schemaName = null): array
     {
         $guard = $this->getPersistedDocumentGuard($request, $schemaName);
-        $queries = null === $guard ? $this->batchParser->parse($request) : $this->batchParser->parse($request, true);
+        $queries = $this->batchParser->parse($request, null !== $guard && $guard->acceptsReferences());
         $rejections = [];
 
         foreach ($queries as $i => $query) {
@@ -154,11 +154,10 @@ final class GraphController
     private function processNormalQuery(Request $request, ?string $schemaName = null): array
     {
         $guard = $this->getPersistedDocumentGuard($request, $schemaName);
-        if (null === $guard) {
-            $params = $this->requestParser->parse($request);
-        } else {
+        $params = $this->requestParser->parse($request, null !== $guard && $guard->acceptsReferences());
+        if (null !== $guard) {
             // before anything looks at the document: whether it can be executed over GET depends on it
-            $params = $guard->resolve($this->requestParser->parse($request, true));
+            $params = $guard->resolve($params);
         }
         $this->denyNonQueryOperationOverGet($request, $params);
 

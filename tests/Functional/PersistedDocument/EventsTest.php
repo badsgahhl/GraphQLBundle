@@ -87,7 +87,7 @@ final class EventsTest extends PersistedDocumentTestCase
 
     public function testHeadersOfTheClientAreConfigurable(): void
     {
-        $client = $this->listen('enforce', 'persistedDocumentsBypass');
+        $client = $this->listen('enforce', 'persistedDocumentsCustom');
         $client->setServerParameters(['HTTP_X_APP' => str_repeat('a', 5000), 'HTTP_X_BUILD' => '42', 'HTTP_APOLLOGRAPHQL_CLIENT_NAME' => 'web']);
         self::postJson($client, ['documentId' => 'schema'], '/graphql/custom');
 
@@ -109,12 +109,15 @@ final class EventsTest extends PersistedDocumentTestCase
         $listener->onAdHocDocument($event(PersistedDocumentMode::Log, 'Hello'));
         $listener->onAdHocDocument($event(PersistedDocumentMode::Log, 'jane@example.com'));
         $listener->onAdHocDocument($event(PersistedDocumentMode::Enforce, 'Hello'));
+        $listener->onDocumentNotFound($event(PersistedDocumentMode::Allow, 'Hello'));
+        $listener->onDocumentNotFound($event(PersistedDocumentMode::Log, 'Hello'));
 
-        $context = ['schema' => 'default', 'id' => 'sha256:abc', 'operation' => 'Hello', 'client' => '@scope/web app', 'client_version' => '(invalid)'];
+        $context = ['schema' => 'default', 'id' => 'sha256:abc', 'reason' => null, 'operation' => 'Hello', 'client' => '@scope/web app', 'client_version' => '(invalid)'];
         $message = 'A GraphQL document that is not persisted was executed.';
         $this->assertEquals([
             [$message, $context],
             [$message, ['operation' => '(invalid)'] + $context],
+            ['The ID of a persisted GraphQL document does not lead to a document.', $context],
         ], $records);
         $this->assertStringNotContainsString('private', (string) json_encode($records));
     }
