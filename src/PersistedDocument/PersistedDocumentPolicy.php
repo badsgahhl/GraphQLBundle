@@ -6,12 +6,18 @@ namespace Overblog\GraphQLBundle\PersistedDocument;
 
 use Closure;
 use InvalidArgumentException;
+use LogicException;
+use Overblog\GraphQLBundle\PersistedDocument\Bypass\PersistedDocumentBypassInterface;
 use Overblog\GraphQLBundle\PersistedDocument\Exception\PersistedDocumentException;
 use Overblog\GraphQLBundle\PersistedDocument\Loader\PersistedDocumentLoaderInterface;
 use Overblog\GraphQLBundle\PersistedDocument\Reader\DocumentReferenceReaderInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Request;
+
+use function get_debug_type;
+use function is_callable;
+use function sprintf;
 
 /**
  * What is accepted by one schema.
@@ -29,12 +35,15 @@ final class PersistedDocumentPolicy
     private string $rejectionMessage;
     private string $rejectionCode;
     private int $rejectionStatusCode;
+    /** @var (Closure(): object)|null */
+    private ?Closure $bypass;
     private ?LoggerInterface $logger;
 
     /**
      * @param mixed                                       $mode    only checked here, it may come from an environment variable
      * @param Closure(): PersistedDocumentLoaderInterface $loader
      * @param iterable<DocumentReferenceReaderInterface>  $readers
+     * @param (Closure(): object)|null                    $bypass  gives a PersistedDocumentBypassInterface, or a callable with the same signature
      */
     public function __construct(
         string $schemaName,
@@ -46,6 +55,7 @@ final class PersistedDocumentPolicy
         string $rejectionMessage,
         string $rejectionCode,
         int $rejectionStatusCode,
+        ?Closure $bypass = null,
         ?LoggerInterface $logger = null
     ) {
         $this->schemaName = $schemaName;
@@ -57,6 +67,7 @@ final class PersistedDocumentPolicy
         $this->rejectionMessage = $rejectionMessage;
         $this->rejectionCode = $rejectionCode;
         $this->rejectionStatusCode = $rejectionStatusCode;
+        $this->bypass = $bypass;
         $this->logger = $logger;
     }
 
@@ -80,8 +91,33 @@ final class PersistedDocumentPolicy
             $this->readers,
             $this->registeredDocuments,
             $this->dispatcher,
-            new PersistedDocumentException($this->rejectionMessage, $this->rejectionCode, $this->rejectionStatusCode),
+            PersistedDocumentMode::Enforce === $mode && !$this->isTrusted($request)
+                ? new PersistedDocumentException($this->rejectionMessage, $this->rejectionCode, $this->rejectionStatusCode)
+                : null,
             $this->logger
         );
+    }
+
+    private function isTrusted(Request $request): bool
+    {
+        if (null === $this->bypass) {
+            return false;
+        }
+
+        $bypass = ($this->bypass)();
+        if ($bypass instanceof PersistedDocumentBypassInterface) {
+            return $bypass->isTrusted($request, $this->schemaName);
+        }
+
+        if (!is_callable($bypass)) {
+            throw new LogicException(sprintf(
+                'The bypass of the persisted documents of the schema "%s" must be callable or implement "%s", got "%s".',
+                $this->schemaName,
+                PersistedDocumentBypassInterface::class,
+                get_debug_type($bypass)
+            ));
+        }
+
+        return true === $bypass($request, $this->schemaName);
     }
 }

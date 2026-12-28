@@ -117,6 +117,14 @@ abstract class PersistedDocumentTestCase extends TestCase
         return $client->getResponse();
     }
 
+    protected static function decodeError(Response $response): string
+    {
+        $body = json_decode((string) $response->getContent(), true);
+        static::assertArrayHasKey('errors', $body);
+
+        return $body['errors'][0]['message'];
+    }
+
     protected static function assertBody(array $expected, Response $response, int $status = 200): void
     {
         static::assertSame($expected, json_decode((string) $response->getContent(), true), (string) $response->getContent());

@@ -141,9 +141,7 @@ final class GraphController
         $payloads = [];
 
         foreach ($queries as $i => $query) {
-            $payload = $rejections[$i] ?? $this->requestExecutor
-                ->execute($schemaName, $query)
-                ->toArray();
+            $payload = $rejections[$i] ?? $this->execute($schemaName, $query, $guard);
             if (!$this->useApolloBatchingMethod) {
                 $payload = ['id' => $query['id'], 'payload' => $payload];
             }
@@ -164,7 +162,17 @@ final class GraphController
         }
         $this->denyNonQueryOperationOverGet($request, $params);
 
-        return $this->requestExecutor->execute($schemaName, $params)->toArray();
+        return $this->execute($schemaName, $params, $guard);
+    }
+
+    private function execute(?string $schemaName, array $params, ?PersistedDocumentGuard $guard): array
+    {
+        $result = $this->requestExecutor->execute($schemaName, $params);
+        if (null !== $guard) {
+            $guard->filterErrors($result);
+        }
+
+        return $result->toArray();
     }
 
     private function getPersistedDocumentGuard(Request $request, ?string $schemaName): ?PersistedDocumentGuard

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Overblog\GraphQLBundle\PersistedDocument;
 
+use GraphQL\Executor\ExecutionResult;
 use Overblog\GraphQLBundle\Event\Events;
 use Overblog\GraphQLBundle\Event\PersistedDocumentEvent;
 use Overblog\GraphQLBundle\PersistedDocument\Exception\PersistedDocumentException;
@@ -30,12 +31,12 @@ final class PersistedDocumentGuard
     private iterable $readers;
     private RegisteredDocuments $registeredDocuments;
     private EventDispatcherInterface $dispatcher;
-    private PersistedDocumentException $rejection;
+    private ?PersistedDocumentException $rejection;
     private ?LoggerInterface $logger;
 
     /**
      * @param iterable<DocumentReferenceReaderInterface> $readers
-     * @param PersistedDocumentException                 $rejection the only answer when the mode is "enforce", whatever is wrong
+     * @param PersistedDocumentException|null            $rejection when set, only registered documents are accepted and this is the only answer to anything else
      */
     public function __construct(
         Request $request,
@@ -45,7 +46,7 @@ final class PersistedDocumentGuard
         iterable $readers,
         RegisteredDocuments $registeredDocuments,
         EventDispatcherInterface $dispatcher,
-        PersistedDocumentException $rejection,
+        ?PersistedDocumentException $rejection,
         ?LoggerInterface $logger = null
     ) {
         $this->request = $request;
@@ -96,7 +97,7 @@ final class PersistedDocumentGuard
         } catch (PersistedDocumentException $e) {
             $this->dispatch(Events::PERSISTED_DOCUMENT_NOT_FOUND, $params, $reference, true, $e->getMessage());
 
-            throw $this->isEnforced() ? $this->rejection : $e;
+            throw $this->rejection ?? $e;
         }
 
         if (null === $document) {
@@ -112,6 +113,16 @@ final class PersistedDocumentGuard
     }
 
     /**
+     * To be called before the result of an operation is sent.
+     */
+    public function filterErrors(ExecutionResult $result): void
+    {
+        if (null !== $this->rejection) {
+            RequestErrorFilter::apply($result);
+        }
+    }
+
+    /**
      * @param array<string, mixed> $params
      *
      * @return array<string, mixed>
@@ -120,7 +131,7 @@ final class PersistedDocumentGuard
     {
         $reference = is_string($query) ? DocumentReference::fromDocument($query) : null;
 
-        if ($this->isEnforced()) {
+        if (null !== $this->rejection) {
             $this->dispatch(Events::PERSISTED_DOCUMENT_AD_HOC, $params, $reference, true);
 
             throw $this->rejection;
@@ -130,7 +141,8 @@ final class PersistedDocumentGuard
             throw new BadRequestHttpException(null === $query ? 'Must provide query parameter' : 'The query parameter must be a string');
         }
 
-        if (PersistedDocumentMode::Log === $this->mode) {
+        // in "enforce" mode, this is a trusted caller
+        if (PersistedDocumentMode::Allow !== $this->mode) {
             $this->dispatch(Events::PERSISTED_DOCUMENT_AD_HOC, $params, $reference);
         }
 
@@ -153,11 +165,6 @@ final class PersistedDocumentGuard
             $rejected,
             $reason
         ), $eventName);
-    }
-
-    private function isEnforced(): bool
-    {
-        return PersistedDocumentMode::Enforce === $this->mode;
     }
 
     /**

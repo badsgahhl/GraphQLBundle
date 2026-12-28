@@ -13,6 +13,7 @@ use Overblog\GraphQLBundle\CacheWarmer\CompileCacheWarmer;
 use Overblog\GraphQLBundle\Config\Processor\BuilderProcessor;
 use Overblog\GraphQLBundle\Controller\GraphController;
 use Overblog\GraphQLBundle\Definition\Builder\SchemaBuilder;
+use Overblog\GraphQLBundle\Definition\GraphQLServices;
 use Overblog\GraphQLBundle\Definition\Resolver\MutationInterface;
 use Overblog\GraphQLBundle\Definition\Resolver\QueryInterface;
 use Overblog\GraphQLBundle\Error\ErrorHandler;
@@ -26,6 +27,8 @@ use Overblog\GraphQLBundle\EventListener\DebugListener;
 use Overblog\GraphQLBundle\EventListener\ErrorHandlerListener;
 use Overblog\GraphQLBundle\EventListener\ErrorLoggerListener;
 use Overblog\GraphQLBundle\Executor\Executor as DefaultExecutor;
+use Overblog\GraphQLBundle\ExpressionLanguage\ExpressionLanguage;
+use Overblog\GraphQLBundle\PersistedDocument\Bypass\ExpressionBypass;
 use Overblog\GraphQLBundle\PersistedDocument\Loader\ChainLoader;
 use Overblog\GraphQLBundle\PersistedDocument\Loader\JsonManifestLoader;
 use Overblog\GraphQLBundle\PersistedDocument\PersistedDocumentMode;
@@ -213,6 +216,7 @@ final class OverblogGraphQLExtension extends Extension
                 $schemaConfig['rejection']['message'],
                 $schemaConfig['rejection']['code'],
                 $schemaConfig['rejection']['status_code'],
+                $this->getPersistedDocumentBypass($schemaConfig['bypass'], $schemaName, $container),
                 new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
             ]);
             $policies[$schemaName] = new Reference($policyId);
@@ -220,6 +224,25 @@ final class OverblogGraphQLExtension extends Extension
 
         $container->getDefinition(GraphController::class)
             ->setArgument('$persistedDocumentPolicies', ServiceLocatorTagPass::register($container, $policies));
+    }
+
+    private function getPersistedDocumentBypass(?string $bypass, string $schemaName, ContainerBuilder $container): ?ServiceClosureArgument
+    {
+        if (null === $bypass) {
+            return null;
+        }
+
+        $id = $bypass;
+        if (ExpressionLanguage::isStringWithTrigger($bypass)) {
+            $id = sprintf('%s.persisted_documents.bypass.%s', $this->getAlias(), $schemaName);
+            $container->register($id, ExpressionBypass::class)->setArguments([
+                new Reference($this->getAlias().'.expression_language'),
+                new Reference(GraphQLServices::class),
+                ExpressionLanguage::unprefixExpression($bypass),
+            ]);
+        }
+
+        return new ServiceClosureArgument(new Reference($id));
     }
 
     /**
